@@ -2,11 +2,11 @@ package com.example
 
 import android.Manifest
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -24,18 +24,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.model.CarActionType
+import com.example.security.BiometricAuthHelper
+import com.example.ui.screens.BiometricLockScreen
+import com.example.ui.screens.OfflineTrackerScreen
+import com.example.ui.screens.OnboardingSetupScreen
 import com.example.ui.screens.RemoteScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CockpitCardElevated
+import com.example.ui.theme.CockpitObsidian
 import com.example.ui.theme.CrimsonLock
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.IceWhite
@@ -45,8 +52,9 @@ import com.example.viewmodel.KeylessViewModel
 
 const val ROUTE_REMOTE = "remote"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_TRACKER = "tracker"
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -64,15 +72,25 @@ class MainActivity : ComponentActivity() {
 fun KeylessCarApp(
     viewModel: KeylessViewModel = viewModel()
 ) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
     val navController = rememberNavController()
+
     val carState by viewModel.carState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
+    val isAppUnlocked by viewModel.isAppUnlocked.collectAsStateWithLifecycle()
+    val trackPoints by viewModel.trackPoints.collectAsStateWithLifecycle()
+    val selectedTrackPointId by viewModel.selectedTrackPointId.collectAsStateWithLifecycle()
+    val filterTrackerByCarPhone by viewModel.filterTrackerByCarPhone.collectAsStateWithLifecycle()
+    val isSyncingSms by viewModel.isSyncingSms.collectAsStateWithLifecycle()
     val smsLogs by viewModel.smsLogs.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var lastSnackbarError by remember { mutableStateOf(false) }
     var pendingSmsAction by remember { mutableStateOf<CarActionType?>(null) }
+    var biometricErrorMessage by remember { mutableStateOf<String?>(null) }
 
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -80,6 +98,13 @@ fun KeylessCarApp(
         val action = pendingSmsAction
         pendingSmsAction = null
         viewModel.onPermissionResult(granted = granted, pendingAction = action)
+    }
+
+    val smsReadPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val readGranted = results[Manifest.permission.READ_SMS] == true
+        viewModel.onSmsReadPermissionsResult(readGranted)
     }
 
     LaunchedEffect(Unit) {
@@ -97,8 +122,68 @@ fun KeylessCarApp(
                     pendingSmsAction = event.pendingAction
                     smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
                 }
+                is KeylessUiEvent.RequestSmsReadPermissions -> {
+                    smsReadPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.READ_SMS,
+                            Manifest.permission.RECEIVE_SMS
+                        )
+                    )
+                }
             }
         }
+    }
+
+    if (!isSettingsLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CockpitObsidian)
+        )
+        return
+    }
+
+    if (!settings.onboardingCompleted) {
+        OnboardingSetupScreen(
+            initialSettings = settings,
+            onComplete = { configured -> viewModel.completeOnboarding(configured) },
+            onSkip = { viewModel.skipOnboarding() }
+        )
+        return
+    }
+
+    if (settings.biometricLockEnabled && !isAppUnlocked) {
+        BiometricLockScreen(
+            carName = settings.carName,
+            errorMessage = biometricErrorMessage,
+            onRequestBiometric = {
+                if (activity != null) {
+                    val availability = BiometricAuthHelper.checkAvailability(activity)
+                    if (availability.canEnable) {
+                        biometricErrorMessage = null
+                        BiometricAuthHelper.authenticate(
+                            activity = activity,
+                            title = "ورود با اثر انگشت",
+                            subtitle = "برای دسترسی به ${settings.carName} هویت خود را تایید کنید",
+                            onSuccess = {
+                                biometricErrorMessage = null
+                                viewModel.onBiometricUnlocked()
+                            },
+                            onError = { msg ->
+                                biometricErrorMessage = msg
+                            }
+                        )
+                    } else {
+                        biometricErrorMessage = availability.statusTextFa
+                    }
+                }
+            }
+        )
+        return
+    }
+
+    val selectedTrackPoint = remember(trackPoints, selectedTrackPointId) {
+        trackPoints.firstOrNull { it.id == selectedTrackPointId } ?: trackPoints.firstOrNull()
     }
 
     Scaffold(
@@ -130,8 +215,15 @@ fun KeylessCarApp(
                         carState = carState,
                         settings = settings,
                         smsLogs = smsLogs,
+                        hasTrackPoint = trackPoints.isNotEmpty(),
                         isSending = isSending,
                         onActionClick = { action -> viewModel.triggerAction(action) },
+                        onCallClick = { viewModel.callCar() },
+                        onOpenTracker = {
+                            navController.navigate(ROUTE_TRACKER) {
+                                launchSingleTop = true
+                            }
+                        },
                         onOpenSettings = {
                             navController.navigate(ROUTE_SETTINGS) {
                                 launchSingleTop = true
@@ -145,6 +237,25 @@ fun KeylessCarApp(
                         hasSmsPermission = viewModel.hasDirectSmsPermission(),
                         onSave = { updated -> viewModel.saveSettings(updated) },
                         onResetDefaults = { viewModel.resetCommandDefaults() },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(ROUTE_TRACKER) {
+                    OfflineTrackerScreen(
+                        settings = settings,
+                        trackPoints = trackPoints,
+                        selectedPoint = selectedTrackPoint,
+                        hasSmsReadPermission = viewModel.hasSmsReadPermission(),
+                        filterByCarPhone = filterTrackerByCarPhone,
+                        isSyncingSms = isSyncingSms,
+                        onToggleFilterByCarPhone = { viewModel.setFilterTrackerByCarPhone(it) },
+                        onToggleAntiTheft = { enable -> viewModel.toggleAntiTheft(enable) },
+                        onSelectPoint = { point -> viewModel.selectTrackPoint(point) },
+                        onRequestLocationSms = { viewModel.requestGpsLocationSms() },
+                        onSyncInboxSms = { viewModel.syncInboxCoordinates() },
+                        onParseManualSms = { text -> viewModel.parseManualSmsText(text) },
+                        onClearHistory = { viewModel.clearTrackHistory() },
+                        onCopyCoordinates = { coords -> viewModel.notifyCoordinatesCopied(coords) },
                         onBack = { navController.popBackStack() }
                     )
                 }

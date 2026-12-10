@@ -6,12 +6,12 @@
     <string name="status_unlocked">باز است</string>
     <string name="status_engine_on">روشن</string>
     <string name="status_engine_off">خاموش</string>
-    <string name="status_flashers_on">فلاشر فعال</string>
+    <string name="status_anti_theft_on">ضد سرقت فعال</string>
     <string name="btn_lock">قفل درها</string>
     <string name="btn_unlock">باز کردن درها</string>
     <string name="btn_engine_start">روشن کردن خودرو</string>
     <string name="btn_engine_stop">خاموش کردن خودرو</string>
-    <string name="btn_flasher">فلاشر / پیدا کردن</string>
+    <string name="btn_call">تماس با خودرو</string>
     <string name="btn_trunk">باز کردن صندوق</string>
     <string name="settings_title">تنظیمات پیامکی کی‌لس</string>
     <string name="settings_phone_label">شماره سیم‌کارت خودرو</string>
@@ -25,4 +25,11 @@
     <string name="error_no_phone">لطفاً ابتدا شماره سیم‌کارت خودرو را در تنظیمات وارد کنید.</string>
     <string name="sms_sent_success">دستور پیامکی ارسال شد</string>
     <string name="sms_composer_opened">صفحه پیامک آماده ارسال باز شد</string>
+    <string name="biometric_lock_title">ورود ایمن با اثر انگشت</string>
+    <string name="biometric_lock_subtitle">برای دسترسی به کنترل خودرو و ردیاب، هویت خود را تایید کنید</string>
+    <string name="biometric_unlock_button">بازگشایی با اثر انگشت</string>
+    <string name="settings_biometric_title">امنیت و ورود با اثر انگشت</string>
+    <string name="tracker_title">ردیاب آفلاین خودرو</string>
+    <string name="tracker_request_gps">استعلام موقعیت (SMS)</string>
+    <string name="tracker_sync_inbox">خواندن پیامک‌های ورودی</string>
 </resources>

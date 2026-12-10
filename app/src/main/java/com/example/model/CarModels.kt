@@ -5,8 +5,9 @@ enum class CarActionType(val labelFa: String, val shortFa: String) {
     LOCK("قفل کردن درها", "قفل"),
     ENGINE_START("روشن کردن خودرو", "استارت"),
     ENGINE_STOP("خاموش کردن خودرو", "خاموش"),
-    FLASHER("فلاشر و ردیابی", "فلاشر"),
-    TRUNK_OPEN("باز کردن صندوق", "صندوق")
+    TRUNK_OPEN("باز کردن صندوق", "صندوق"),
+    ANTI_THEFT_ON("فعال‌سازی ضد سرقت", "ضد سرقت فعال"),
+    ANTI_THEFT_OFF("غیرفعال‌سازی ضد سرقت", "ضد سرقت غیرفعال")
 }
 
 enum class SmsDispatchStatus {
@@ -18,29 +19,35 @@ enum class SmsDispatchStatus {
 }
 
 data class KeylessSettings(
-    val carName: String = "پژو ۴۰۵",
+    val carName: String = "پژو ۴۰۵ SLX ایرانیزه",
     val carPhoneNumber: String = "",
     val securityPin: String = "",
     val autoPrefixPin: Boolean = false,
     val directSmsMode: Boolean = true,
+    val biometricLockEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = false,
+    val antiTheftEnabled: Boolean = false,
     val unlockCommand: String = "UNLOCK",
     val lockCommand: String = "LOCK",
     val engineStartCommand: String = "START",
     val engineStopCommand: String = "STOP",
-    val flasherCommand: String = "FLASH",
-    val trunkCommand: String = "TRUNK"
+    val trunkCommand: String = "TRUNK",
+    val gpsCommand: String = "GPS",
+    val antiTheftEnableCommand: String = "ARM",
+    val antiTheftDisableCommand: String = "DISARM"
 ) {
     fun commandFor(action: CarActionType): String = when (action) {
         CarActionType.UNLOCK -> unlockCommand
         CarActionType.LOCK -> lockCommand
         CarActionType.ENGINE_START -> engineStartCommand
         CarActionType.ENGINE_STOP -> engineStopCommand
-        CarActionType.FLASHER -> flasherCommand
         CarActionType.TRUNK_OPEN -> trunkCommand
+        CarActionType.ANTI_THEFT_ON -> antiTheftEnableCommand
+        CarActionType.ANTI_THEFT_OFF -> antiTheftDisableCommand
     }
 
-    fun resolveSmsPayload(action: CarActionType): String {
-        val raw = commandFor(action).trim()
+    fun resolveCustomPayload(command: String): String {
+        val raw = command.trim()
         val pin = securityPin.trim()
         if (pin.isEmpty()) return raw.replace("{PIN}", "")
         if (raw.contains("{PIN}")) {
@@ -48,6 +55,15 @@ data class KeylessSettings(
         }
         return if (autoPrefixPin) "$pin$raw" else raw
     }
+
+    fun resolveSmsPayload(action: CarActionType): String =
+        resolveCustomPayload(commandFor(action))
+
+    fun resolveGpsRequestPayload(): String =
+        resolveCustomPayload(gpsCommand)
+
+    fun resolveAntiTheftPayload(enable: Boolean): String =
+        resolveCustomPayload(if (enable) antiTheftEnableCommand else antiTheftDisableCommand)
 }
 
 data class CarVisualState(
@@ -69,4 +85,18 @@ data class SmsLogEntry(
     val timestamp: String,
     val status: SmsDispatchStatus,
     val statusMessage: String
+)
+
+data class GpsTrackPoint(
+    val id: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val speedKmh: Float? = null,
+    val batteryPercent: Int? = null,
+    val accOn: Boolean? = null,
+    val senderPhone: String,
+    val rawMessage: String,
+    val timestampMillis: Long,
+    val formattedTime: String,
+    val sourceLabel: String = "پیامک خودرو"
 )

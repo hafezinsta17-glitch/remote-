@@ -33,13 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NoSim
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,8 +93,11 @@ fun RemoteScreen(
     carState: CarVisualState,
     settings: KeylessSettings,
     smsLogs: List<SmsLogEntry>,
+    hasTrackPoint: Boolean,
     isSending: Boolean,
     onActionClick: (CarActionType) -> Unit,
+    onCallClick: () -> Unit,
+    onOpenTracker: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -125,10 +129,12 @@ fun RemoteScreen(
                         TopCockpitHeader(
                             settings = settings,
                             hasLogs = smsLogs.isNotEmpty(),
+                            hasTrackPoint = hasTrackPoint,
+                            onOpenTracker = onOpenTracker,
                             onOpenLogs = { showLogsSheet = true },
                             onOpenSettings = onOpenSettings
                         )
-                        StatusChipBar(carState = carState)
+                        StatusChipBar(carState = carState, antiTheftEnabled = settings.antiTheftEnabled)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -162,9 +168,9 @@ fun RemoteScreen(
                         }
                         RealisticKeyFob(
                             carState = carState,
-                            settings = settings,
                             isSending = isSending,
-                            onActionClick = onActionClick
+                            onActionClick = onActionClick,
+                            onCallClick = onCallClick
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         LatestSmsLogCard(
@@ -183,13 +189,15 @@ fun RemoteScreen(
                     TopCockpitHeader(
                         settings = settings,
                         hasLogs = smsLogs.isNotEmpty(),
+                        hasTrackPoint = hasTrackPoint,
+                        onOpenTracker = onOpenTracker,
                         onOpenLogs = { showLogsSheet = true },
                         onOpenSettings = onOpenSettings
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    StatusChipBar(carState = carState)
+                    StatusChipBar(carState = carState, antiTheftEnabled = settings.antiTheftEnabled)
 
                     AnimatedVisibility(visible = isSending) {
                         LinearProgressIndicator(
@@ -201,7 +209,7 @@ fun RemoteScreen(
                         )
                     }
 
-                    // Interactive Modern Car Stage
+                    // Interactive Peugeot 405 SLX Stage
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -222,9 +230,9 @@ fun RemoteScreen(
 
                     RealisticKeyFob(
                         carState = carState,
-                        settings = settings,
                         isSending = isSending,
                         onActionClick = onActionClick,
+                        onCallClick = onCallClick,
                         modifier = Modifier.widthIn(max = 460.dp)
                     )
 
@@ -283,6 +291,8 @@ fun RemoteScreen(
 private fun TopCockpitHeader(
     settings: KeylessSettings,
     hasLogs: Boolean,
+    hasTrackPoint: Boolean,
+    onOpenTracker: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -356,6 +366,26 @@ private fun TopCockpitHeader(
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             IconButton(
+                onClick = onOpenTracker,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CockpitCard)
+                    .border(
+                        1.dp,
+                        if (hasTrackPoint) EmeraldEngine.copy(alpha = 0.55f) else CockpitOutline,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .testTag("tracker_nav_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MyLocation,
+                    contentDescription = "ردیاب آفلاین خودرو",
+                    tint = if (hasTrackPoint) EmeraldEngine else ElectricCyan
+                )
+            }
+
+            IconButton(
                 onClick = onOpenLogs,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -391,7 +421,10 @@ private fun TopCockpitHeader(
 }
 
 @Composable
-private fun StatusChipBar(carState: CarVisualState) {
+private fun StatusChipBar(
+    carState: CarVisualState,
+    antiTheftEnabled: Boolean
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
@@ -407,13 +440,13 @@ private fun StatusChipBar(carState: CarVisualState) {
             icon = Icons.Filled.PowerSettingsNew
         )
         StatusPill(
-            label = if (carState.flashersBlinking) "فلاشر فعال" else if (carState.trunkOpen) "صندوق باز" else "آماده",
+            label = if (antiTheftEnabled) "ضد سرقت فعال" else if (carState.trunkOpen) "صندوق باز" else "آماده",
             activeColor = when {
-                carState.flashersBlinking -> AmberFlasher
+                antiTheftEnabled -> AmberFlasher
                 carState.trunkOpen -> ElectricCyan
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
-            icon = Icons.Filled.FlashlightOn
+            icon = Icons.Filled.Shield
         )
     }
 }

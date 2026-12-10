@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,7 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -34,7 +34,9 @@ import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -74,13 +77,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import com.example.model.CarActionType
 import com.example.model.KeylessSettings
+import com.example.security.BiometricAuthHelper
 import com.example.ui.theme.AmberFlasher
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitObsidian
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.CockpitSurface
+import com.example.ui.theme.CrimsonLock
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldEngine
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -97,18 +103,26 @@ fun SettingsScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val biometricAvailability = remember(context) { BiometricAuthHelper.checkAvailability(context) }
+
     var carName by remember(currentSettings) { mutableStateOf(currentSettings.carName) }
     var carPhone by remember(currentSettings) { mutableStateOf(currentSettings.carPhoneNumber) }
     var securityPin by remember(currentSettings) { mutableStateOf(currentSettings.securityPin) }
     var autoPrefixPin by remember(currentSettings) { mutableStateOf(currentSettings.autoPrefixPin) }
     var directSmsMode by remember(currentSettings) { mutableStateOf(currentSettings.directSmsMode) }
+    var biometricLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.biometricLockEnabled) }
+    var biometricFeedback by remember { mutableStateOf<String?>(null) }
 
     var unlockCmd by remember(currentSettings) { mutableStateOf(currentSettings.unlockCommand) }
     var lockCmd by remember(currentSettings) { mutableStateOf(currentSettings.lockCommand) }
     var startCmd by remember(currentSettings) { mutableStateOf(currentSettings.engineStartCommand) }
     var stopCmd by remember(currentSettings) { mutableStateOf(currentSettings.engineStopCommand) }
-    var flasherCmd by remember(currentSettings) { mutableStateOf(currentSettings.flasherCommand) }
     var trunkCmd by remember(currentSettings) { mutableStateOf(currentSettings.trunkCommand) }
+    var gpsCmd by remember(currentSettings) { mutableStateOf(currentSettings.gpsCommand) }
+    var antiTheftOnCmd by remember(currentSettings) { mutableStateOf(currentSettings.antiTheftEnableCommand) }
+    var antiTheftOffCmd by remember(currentSettings) { mutableStateOf(currentSettings.antiTheftDisableCommand) }
 
     LaunchedEffect(currentSettings) {
         carName = currentSettings.carName
@@ -116,26 +130,33 @@ fun SettingsScreen(
         securityPin = currentSettings.securityPin
         autoPrefixPin = currentSettings.autoPrefixPin
         directSmsMode = currentSettings.directSmsMode
+        biometricLockEnabled = currentSettings.biometricLockEnabled
         unlockCmd = currentSettings.unlockCommand
         lockCmd = currentSettings.lockCommand
         startCmd = currentSettings.engineStartCommand
         stopCmd = currentSettings.engineStopCommand
-        flasherCmd = currentSettings.flasherCommand
         trunkCmd = currentSettings.trunkCommand
+        gpsCmd = currentSettings.gpsCommand
+        antiTheftOnCmd = currentSettings.antiTheftEnableCommand
+        antiTheftOffCmd = currentSettings.antiTheftDisableCommand
     }
 
-    val draftSettings = KeylessSettings(
+    val draftSettings = currentSettings.copy(
         carName = carName,
         carPhoneNumber = carPhone,
         securityPin = securityPin,
         autoPrefixPin = autoPrefixPin,
         directSmsMode = directSmsMode,
+        biometricLockEnabled = biometricLockEnabled,
+        onboardingCompleted = true,
         unlockCommand = unlockCmd,
         lockCommand = lockCmd,
         engineStartCommand = startCmd,
         engineStopCommand = stopCmd,
-        flasherCommand = flasherCmd,
-        trunkCommand = trunkCmd
+        trunkCommand = trunkCmd,
+        gpsCommand = gpsCmd,
+        antiTheftEnableCommand = antiTheftOnCmd,
+        antiTheftDisableCommand = antiTheftOffCmd
     )
 
     Scaffold(
@@ -183,13 +204,12 @@ fun SettingsScreen(
                 modifier = Modifier.widthIn(max = 620.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Vehicle & SIM Card Settings
                 SettingsSectionCard(title = "اطلاعات خودرو و سیم‌کارت ماژول") {
                     SettingsTextField(
                         value = carName,
                         onValueChange = { carName = it },
                         label = "نام خودرو",
-                        placeholder = "مثلاً پژو ۴۰۵ GLX",
+                        placeholder = "مثلاً پژو ۴۰۵ SLX ایرانیزه",
                         icon = Icons.Filled.DirectionsCar,
                         isLtr = false,
                         testTag = "input_car_name"
@@ -271,6 +291,111 @@ fun SettingsScreen(
                     }
                 }
 
+                // Biometric / Fingerprint Security Settings
+                SettingsSectionCard(title = "امنیت و ورود با اثر انگشت") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fingerprint,
+                                contentDescription = null,
+                                tint = if (biometricLockEnabled) EmeraldEngine else ElectricCyan,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "فعال‌سازی ورود با اثر انگشت",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = biometricAvailability.statusTextFa,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (biometricAvailability.canEnable) EmeraldEngine else AmberFlasher
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = biometricLockEnabled,
+                            onCheckedChange = { wantEnable ->
+                                if (!wantEnable) {
+                                    biometricLockEnabled = false
+                                    biometricFeedback = "قفل ورود با اثر انگشت غیرفعال شد (برای اعمال ذخیره کنید)"
+                                } else if (!biometricAvailability.canEnable) {
+                                    biometricFeedback = "ابتدا در تنظیمات سیستم گوشی یک اثر انگشت ثبت کنید"
+                                } else if (activity != null) {
+                                    BiometricAuthHelper.authenticate(
+                                        activity = activity,
+                                        title = "تایید فعال‌سازی اثر انگشت",
+                                        subtitle = "برای فعال‌کردن قفل برنامه اثر انگشت خود را اسکن کنید",
+                                        onSuccess = {
+                                            biometricLockEnabled = true
+                                            biometricFeedback = "اثر انگشت تایید شد • برای اعمال نهایی «ذخیره تنظیمات» را بزنید"
+                                        },
+                                        onError = { msg ->
+                                            biometricFeedback = msg
+                                        }
+                                    )
+                                } else {
+                                    biometricLockEnabled = true
+                                }
+                            },
+                            modifier = Modifier.testTag("switch_biometric_lock"),
+                            colors = SwitchDefaults.colors(checkedTrackColor = EmeraldEngine)
+                        )
+                    }
+
+                    if (biometricAvailability.canEnable && activity != null) {
+                        OutlinedButton(
+                            onClick = {
+                                BiometricAuthHelper.authenticate(
+                                    activity = activity,
+                                    title = "آزمایش حسگر اثر انگشت",
+                                    subtitle = "اثر انگشت خود را روی حسگر قرار دهید",
+                                    onSuccess = {
+                                        biometricFeedback = "حسگر اثر انگشت با موفقیت تایید شد"
+                                    },
+                                    onError = { msg ->
+                                        biometricFeedback = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("test_biometric_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("آزمایش تایید اثر انگشت", color = ElectricCyan)
+                        }
+                    }
+
+                    biometricFeedback?.let { feedback ->
+                        Text(
+                            text = feedback,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (feedback.contains("تایید شد")) EmeraldEngine else CrimsonLock
+                        )
+                    }
+                }
+
                 // Quick Presets
                 SettingsSectionCard(title = "الگوهای آماده دستورات") {
                     Text(
@@ -289,30 +414,36 @@ fun SettingsScreen(
                             lockCmd = "LOCK"
                             startCmd = "START"
                             stopCmd = "STOP"
-                            flasherCmd = "FLASH"
                             trunkCmd = "TRUNK"
+                            gpsCmd = "GPS"
+                            antiTheftOnCmd = "ARM"
+                            antiTheftOffCmd = "DISARM"
                         }
                         PresetChip(label = "کددار (*PIN#...#)") {
                             unlockCmd = "*{PIN}#UNLOCK#"
                             lockCmd = "*{PIN}#LOCK#"
                             startCmd = "*{PIN}#START#"
                             stopCmd = "*{PIN}#STOP#"
-                            flasherCmd = "*{PIN}#FLASH#"
                             trunkCmd = "*{PIN}#TRUNK#"
+                            gpsCmd = "*{PIN}#GPS#"
+                            antiTheftOnCmd = "*{PIN}#ARM#"
+                            antiTheftOffCmd = "*{PIN}#DISARM#"
                         }
-                        PresetChip(label = "دستور عددی (1..6)") {
+                        PresetChip(label = "دستور عددی (1..8)") {
                             unlockCmd = "2"
                             lockCmd = "1"
                             startCmd = "3"
                             stopCmd = "4"
-                            flasherCmd = "5"
-                            trunkCmd = "6"
+                            trunkCmd = "5"
+                            gpsCmd = "6"
+                            antiTheftOnCmd = "7"
+                            antiTheftOffCmd = "8"
                         }
                     }
                 }
 
                 // Custom SMS Commands Section
-                SettingsSectionCard(title = "متن دستورات پیامکی ریموت") {
+                SettingsSectionCard(title = "متن دستورات پیامکی ریموت و ضد سرقت") {
                     SettingsTextField(
                         value = unlockCmd,
                         onValueChange = { unlockCmd = it },
@@ -350,15 +481,6 @@ fun SettingsScreen(
                         testTag = "cmd_stop"
                     )
                     SettingsTextField(
-                        value = flasherCmd,
-                        onValueChange = { flasherCmd = it },
-                        label = "دستور فلاشر و ردیابی",
-                        placeholder = "FLASH",
-                        icon = Icons.Filled.FlashlightOn,
-                        isLtr = true,
-                        testTag = "cmd_flasher"
-                    )
-                    SettingsTextField(
                         value = trunkCmd,
                         onValueChange = { trunkCmd = it },
                         label = "دستور باز کردن صندوق",
@@ -367,8 +489,34 @@ fun SettingsScreen(
                         isLtr = true,
                         testTag = "cmd_trunk"
                     )
+                    SettingsTextField(
+                        value = gpsCmd,
+                        onValueChange = { gpsCmd = it },
+                        label = "دستور استعلام موقعیت GPS ردیاب",
+                        placeholder = "GPS",
+                        icon = Icons.Filled.GpsFixed,
+                        isLtr = true,
+                        testTag = "cmd_gps"
+                    )
+                    SettingsTextField(
+                        value = antiTheftOnCmd,
+                        onValueChange = { antiTheftOnCmd = it },
+                        label = "دستور فعال‌سازی ضد سرقت",
+                        placeholder = "ARM",
+                        icon = Icons.Filled.Shield,
+                        isLtr = true,
+                        testTag = "cmd_anti_theft_on"
+                    )
+                    SettingsTextField(
+                        value = antiTheftOffCmd,
+                        onValueChange = { antiTheftOffCmd = it },
+                        label = "دستور غیرفعال‌سازی ضد سرقت",
+                        placeholder = "DISARM",
+                        icon = Icons.Filled.LockOpen,
+                        isLtr = true,
+                        testTag = "cmd_anti_theft_off"
+                    )
 
-                    // Live payload preview
                     Surface(
                         color = CockpitObsidian,
                         shape = RoundedCornerShape(12.dp),
@@ -454,7 +602,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionCard(
+internal fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
@@ -480,7 +628,7 @@ private fun SettingsSectionCard(
 }
 
 @Composable
-private fun PresetChip(
+internal fun PresetChip(
     label: String,
     onClick: () -> Unit
 ) {
@@ -506,7 +654,7 @@ private fun PresetChip(
 }
 
 @Composable
-private fun SettingsTextField(
+internal fun SettingsTextField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
