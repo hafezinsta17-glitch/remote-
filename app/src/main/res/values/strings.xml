@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">کی‌لس هوشمند</string>
+    <string name="nav_remote">ریموت</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="status_locked">قفل است</string>
+    <string name="status_unlocked">باز است</string>
+    <string name="status_engine_on">روشن</string>
+    <string name="status_engine_off">خاموش</string>
+    <string name="status_flashers_on">فلاشر فعال</string>
+    <string name="btn_lock">قفل درها</string>
+    <string name="btn_unlock">باز کردن درها</string>
+    <string name="btn_engine_start">روشن کردن خودرو</string>
+    <string name="btn_engine_stop">خاموش کردن خودرو</string>
+    <string name="btn_flasher">فلاشر / پیدا کردن</string>
+    <string name="btn_trunk">باز کردن صندوق</string>
+    <string name="settings_title">تنظیمات پیامکی کی‌لس</string>
+    <string name="settings_phone_label">شماره سیم‌کارت خودرو</string>
+    <string name="settings_phone_hint">مثلاً 09123456789</string>
+    <string name="settings_pin_label">رمز عبور ماژول (اختیاری)</string>
+    <string name="settings_sms_mode_label">ارسال مستقیم پیامک در پس‌زمینه</string>
+    <string name="settings_sms_mode_desc">در صورت غیرفعال بودن، برنامه پیامک گوشی باز می‌شود</string>
+    <string name="settings_commands_section">متن دستورات پیامکی</string>
+    <string name="settings_save">ذخیره تنظیمات</string>
+    <string name="settings_reset">بازگردانی پیش‌فرض</string>
+    <string name="error_no_phone">لطفاً ابتدا شماره سیم‌کارت خودرو را در تنظیمات وارد کنید.</string>
+    <string name="sms_sent_success">دستور پیامکی ارسال شد</string>
+    <string name="sms_composer_opened">صفحه پیامک آماده ارسال باز شد</string>
+</resources>
