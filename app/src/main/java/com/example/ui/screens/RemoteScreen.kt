@@ -94,7 +94,6 @@ fun RemoteScreen(
     smsLogs: List<SmsLogEntry>,
     isSending: Boolean,
     onActionClick: (CarActionType) -> Unit,
-    onOpenCarCatalog: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,7 +125,6 @@ fun RemoteScreen(
                         TopCockpitHeader(
                             settings = settings,
                             hasLogs = smsLogs.isNotEmpty(),
-                            onOpenCarCatalog = onOpenCarCatalog,
                             onOpenLogs = { showLogsSheet = true },
                             onOpenSettings = onOpenSettings
                         )
@@ -138,8 +136,6 @@ fun RemoteScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             ModernInteractiveCar(
-                                selectedCarId = settings.selectedCarId,
-                                selectedColorId = settings.selectedColorId,
                                 carState = carState,
                                 onZoneTap = onActionClick,
                                 modifier = Modifier.fillMaxSize()
@@ -187,7 +183,6 @@ fun RemoteScreen(
                     TopCockpitHeader(
                         settings = settings,
                         hasLogs = smsLogs.isNotEmpty(),
-                        onOpenCarCatalog = onOpenCarCatalog,
                         onOpenLogs = { showLogsSheet = true },
                         onOpenSettings = onOpenSettings
                     )
@@ -215,8 +210,6 @@ fun RemoteScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         ModernInteractiveCar(
-                            selectedCarId = settings.selectedCarId,
-                            selectedColorId = settings.selectedColorId,
                             carState = carState,
                             onZoneTap = onActionClick,
                             modifier = Modifier.fillMaxSize()
@@ -290,7 +283,6 @@ fun RemoteScreen(
 private fun TopCockpitHeader(
     settings: KeylessSettings,
     hasLogs: Boolean,
-    onOpenCarCatalog: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -301,11 +293,7 @@ private fun TopCockpitHeader(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onOpenCarCatalog() }
-                .padding(end = 4.dp)
+            modifier = Modifier.weight(1f)
         ) {
             Box(
                 modifier = Modifier
@@ -317,7 +305,7 @@ private fun TopCockpitHeader(
             ) {
                 Icon(
                     imageVector = Icons.Filled.DirectionsCar,
-                    contentDescription = "تغییر خودرو",
+                    contentDescription = "آیکون خودرو",
                     tint = ElectricCyan,
                     modifier = Modifier.size(24.dp)
                 )

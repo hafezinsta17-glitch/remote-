@@ -18,8 +18,6 @@ private val Context.keylessDataStore: DataStore<Preferences> by preferencesDataS
 class KeylessPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val SELECTED_CAR_ID = stringPreferencesKey("selected_car_id")
-        val SELECTED_COLOR_ID = stringPreferencesKey("selected_color_id")
         val CAR_NAME = stringPreferencesKey("car_name")
         val CAR_PHONE = stringPreferencesKey("car_phone")
         val SECURITY_PIN = stringPreferencesKey("security_pin")
@@ -36,8 +34,6 @@ class KeylessPreferencesRepository(private val context: Context) {
     val settingsFlow: Flow<KeylessSettings> = context.keylessDataStore.data.map { prefs ->
         val defaults = KeylessSettings()
         KeylessSettings(
-            selectedCarId = prefs[Keys.SELECTED_CAR_ID] ?: defaults.selectedCarId,
-            selectedColorId = prefs[Keys.SELECTED_COLOR_ID] ?: defaults.selectedColorId,
             carName = prefs[Keys.CAR_NAME] ?: defaults.carName,
             carPhoneNumber = prefs[Keys.CAR_PHONE] ?: defaults.carPhoneNumber,
             securityPin = prefs[Keys.SECURITY_PIN] ?: defaults.securityPin,
@@ -54,9 +50,7 @@ class KeylessPreferencesRepository(private val context: Context) {
 
     suspend fun saveSettings(settings: KeylessSettings) {
         context.keylessDataStore.edit { prefs ->
-            prefs[Keys.SELECTED_CAR_ID] = settings.selectedCarId.ifBlank { "ikco_peugeot_405" }
-            prefs[Keys.SELECTED_COLOR_ID] = settings.selectedColorId.ifBlank { "silver" }
-            prefs[Keys.CAR_NAME] = settings.carName.ifBlank { "پژو ۴۰۵ SLX ایرانیزه" }
+            prefs[Keys.CAR_NAME] = settings.carName.ifBlank { "پژو ۴۰۵" }
             prefs[Keys.CAR_PHONE] = settings.carPhoneNumber.trim()
             prefs[Keys.SECURITY_PIN] = settings.securityPin.trim()
             prefs[Keys.AUTO_PREFIX_PIN] = settings.autoPrefixPin
@@ -72,13 +66,9 @@ class KeylessPreferencesRepository(private val context: Context) {
 
     suspend fun resetDefaults() {
         context.keylessDataStore.edit { prefs ->
-            val currentCarId = prefs[Keys.SELECTED_CAR_ID] ?: "ikco_peugeot_405"
-            val currentColorId = prefs[Keys.SELECTED_COLOR_ID] ?: "silver"
             val currentPhone = prefs[Keys.CAR_PHONE] ?: ""
-            val currentName = prefs[Keys.CAR_NAME] ?: "پژو ۴۰۵ SLX ایرانیزه"
+            val currentName = prefs[Keys.CAR_NAME] ?: "پژو ۴۰۵"
             prefs.clear()
-            prefs[Keys.SELECTED_CAR_ID] = currentCarId
-            prefs[Keys.SELECTED_COLOR_ID] = currentColorId
             prefs[Keys.CAR_PHONE] = currentPhone
             prefs[Keys.CAR_NAME] = currentName
         }

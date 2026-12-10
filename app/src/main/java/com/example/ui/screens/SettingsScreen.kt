@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -37,7 +35,6 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -68,21 +65,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.CarActionType
-import com.example.model.IranianCarCatalog
 import com.example.model.KeylessSettings
 import com.example.ui.theme.AmberFlasher
 import com.example.ui.theme.CockpitCard
@@ -98,7 +90,6 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 fun SettingsScreen(
     currentSettings: KeylessSettings,
     hasSmsPermission: Boolean,
-    onOpenCarCatalog: () -> Unit,
     onSave: (KeylessSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onBack: () -> Unit,
@@ -106,35 +97,21 @@ fun SettingsScreen(
 ) {
     BackHandler { onBack() }
 
-    var carName by remember { mutableStateOf(currentSettings.carName) }
-    var carPhone by remember { mutableStateOf(currentSettings.carPhoneNumber) }
-    var securityPin by remember { mutableStateOf(currentSettings.securityPin) }
-    var autoPrefixPin by remember { mutableStateOf(currentSettings.autoPrefixPin) }
-    var directSmsMode by remember { mutableStateOf(currentSettings.directSmsMode) }
+    var carName by remember(currentSettings) { mutableStateOf(currentSettings.carName) }
+    var carPhone by remember(currentSettings) { mutableStateOf(currentSettings.carPhoneNumber) }
+    var securityPin by remember(currentSettings) { mutableStateOf(currentSettings.securityPin) }
+    var autoPrefixPin by remember(currentSettings) { mutableStateOf(currentSettings.autoPrefixPin) }
+    var directSmsMode by remember(currentSettings) { mutableStateOf(currentSettings.directSmsMode) }
 
-    var unlockCmd by remember { mutableStateOf(currentSettings.unlockCommand) }
-    var lockCmd by remember { mutableStateOf(currentSettings.lockCommand) }
-    var startCmd by remember { mutableStateOf(currentSettings.engineStartCommand) }
-    var stopCmd by remember { mutableStateOf(currentSettings.engineStopCommand) }
-    var flasherCmd by remember { mutableStateOf(currentSettings.flasherCommand) }
-    var trunkCmd by remember { mutableStateOf(currentSettings.trunkCommand) }
+    var unlockCmd by remember(currentSettings) { mutableStateOf(currentSettings.unlockCommand) }
+    var lockCmd by remember(currentSettings) { mutableStateOf(currentSettings.lockCommand) }
+    var startCmd by remember(currentSettings) { mutableStateOf(currentSettings.engineStartCommand) }
+    var stopCmd by remember(currentSettings) { mutableStateOf(currentSettings.engineStopCommand) }
+    var flasherCmd by remember(currentSettings) { mutableStateOf(currentSettings.flasherCommand) }
+    var trunkCmd by remember(currentSettings) { mutableStateOf(currentSettings.trunkCommand) }
 
-    LaunchedEffect(currentSettings.selectedCarId) {
+    LaunchedEffect(currentSettings) {
         carName = currentSettings.carName
-    }
-
-    LaunchedEffect(
-        currentSettings.carPhoneNumber,
-        currentSettings.securityPin,
-        currentSettings.autoPrefixPin,
-        currentSettings.directSmsMode,
-        currentSettings.unlockCommand,
-        currentSettings.lockCommand,
-        currentSettings.engineStartCommand,
-        currentSettings.engineStopCommand,
-        currentSettings.flasherCommand,
-        currentSettings.trunkCommand
-    ) {
         carPhone = currentSettings.carPhoneNumber
         securityPin = currentSettings.securityPin
         autoPrefixPin = currentSettings.autoPrefixPin
@@ -147,11 +124,7 @@ fun SettingsScreen(
         trunkCmd = currentSettings.trunkCommand
     }
 
-    val selectedModel = IranianCarCatalog.findById(currentSettings.selectedCarId)
-
     val draftSettings = KeylessSettings(
-        selectedCarId = currentSettings.selectedCarId,
-        selectedColorId = currentSettings.selectedColorId,
         carName = carName,
         carPhoneNumber = carPhone,
         securityPin = securityPin,
@@ -210,99 +183,12 @@ fun SettingsScreen(
                 modifier = Modifier.widthIn(max = 620.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Iranian Vehicle Selector (Company & Model Browser)
-                SettingsSectionCard(title = "انتخاب خودرو (کمپانی و مدل)") {
-                    Surface(
-                        onClick = onOpenCarCatalog,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("browse_cars_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = CockpitObsidian,
-                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Image(
-                                painter = painterResource(id = selectedModel.drawableRes),
-                                contentDescription = selectedModel.nameFa,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(96.dp)
-                                    .height(68.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CockpitSurface)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Factory,
-                                        contentDescription = null,
-                                        tint = ElectricCyan,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = selectedModel.manufacturer.titleFa,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ElectricCyan
-                                    )
-                                }
-                                Text(
-                                    text = selectedModel.nameFa,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = "${selectedModel.bodyStyle.titleFa} • ${selectedModel.rimLabelFa}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = "مرور خودروها",
-                                tint = ElectricCyan
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenCarCatalog,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("open_catalog_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DirectionsCar,
-                            contentDescription = null,
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "مرور کمپانی‌ها و مدل‌های ایرانی",
-                            color = ElectricCyan
-                        )
-                    }
-                }
-
                 // Vehicle & SIM Card Settings
                 SettingsSectionCard(title = "اطلاعات خودرو و سیم‌کارت ماژول") {
                     SettingsTextField(
                         value = carName,
                         onValueChange = { carName = it },
-                        label = "نام نمایشی خودرو",
+                        label = "نام خودرو",
                         placeholder = "مثلاً پژو ۴۰۵ GLX",
                         icon = Icons.Filled.DirectionsCar,
                         isLtr = false,

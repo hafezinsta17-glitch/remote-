@@ -18,9 +18,7 @@ enum class SmsDispatchStatus {
 }
 
 data class KeylessSettings(
-    val selectedCarId: String = "ikco_peugeot_405",
-    val selectedColorId: String = "silver",
-    val carName: String = "پژو ۴۰۵ SLX ایرانیزه",
+    val carName: String = "پژو ۴۰۵",
     val carPhoneNumber: String = "",
     val securityPin: String = "",
     val autoPrefixPin: Boolean = false,

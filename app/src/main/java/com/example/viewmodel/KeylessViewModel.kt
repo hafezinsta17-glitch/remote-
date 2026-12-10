@@ -38,7 +38,7 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
 
     val settings: StateFlow<KeylessSettings> = repository.settingsFlow.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = KeylessSettings()
     )
 
@@ -263,19 +263,6 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
             statusMessage = result.message
         )
         _smsLogs.update { list -> (listOf(entry) + list).take(20) }
-    }
-
-    fun selectVehicle(carId: String, carNameFa: String) {
-        viewModelScope.launch {
-            val latest = settings.value
-            repository.saveSettings(
-                latest.copy(
-                    selectedCarId = carId,
-                    carName = carNameFa
-                )
-            )
-            _events.emit(KeylessUiEvent.ShowMessage("خودرو به «$carNameFa» تغییر یافت"))
-        }
     }
 
     fun saveSettings(updated: KeylessSettings) {

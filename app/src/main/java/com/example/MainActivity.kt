@@ -33,7 +33,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.model.CarActionType
-import com.example.ui.screens.CarCatalogScreen
 import com.example.ui.screens.RemoteScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CockpitCardElevated
@@ -46,7 +45,6 @@ import com.example.viewmodel.KeylessViewModel
 
 const val ROUTE_REMOTE = "remote"
 const val ROUTE_SETTINGS = "settings"
-const val ROUTE_CAR_CATALOG = "car_catalog"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,11 +132,6 @@ fun KeylessCarApp(
                         smsLogs = smsLogs,
                         isSending = isSending,
                         onActionClick = { action -> viewModel.triggerAction(action) },
-                        onOpenCarCatalog = {
-                            navController.navigate(ROUTE_CAR_CATALOG) {
-                                launchSingleTop = true
-                            }
-                        },
                         onOpenSettings = {
                             navController.navigate(ROUTE_SETTINGS) {
                                 launchSingleTop = true
@@ -150,23 +143,8 @@ fun KeylessCarApp(
                     SettingsScreen(
                         currentSettings = settings,
                         hasSmsPermission = viewModel.hasDirectSmsPermission(),
-                        onOpenCarCatalog = {
-                            navController.navigate(ROUTE_CAR_CATALOG) {
-                                launchSingleTop = true
-                            }
-                        },
                         onSave = { updated -> viewModel.saveSettings(updated) },
                         onResetDefaults = { viewModel.resetCommandDefaults() },
-                        onBack = { navController.popBackStack() }
-                    )
-                }
-                composable(ROUTE_CAR_CATALOG) {
-                    CarCatalogScreen(
-                        selectedCarId = settings.selectedCarId,
-                        onSelectCar = { model ->
-                            viewModel.selectVehicle(model.id, model.nameFa)
-                            navController.popBackStack()
-                        },
                         onBack = { navController.popBackStack() }
                     )
                 }
