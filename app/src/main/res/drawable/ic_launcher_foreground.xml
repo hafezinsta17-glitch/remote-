@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_keyless_car_foreground"
+        android:drawable="@drawable/ic_keyless_foreground_art"
         android:gravity="center" />
 </layer-list>

@@ -150,12 +150,12 @@ object OfflineIranGazetteer {
         minLon: Double,
         maxLon: Double,
         maxTierLevel: Int,
-        maxVillages: Int = 90
+        maxVillages: Int = 95
     ): List<OfflinePlace> {
         if (places.isEmpty()) return emptyList()
 
         if (places === cachedPlaces) {
-            val result = ArrayList<OfflinePlace>(120)
+            val result = ArrayList<OfflinePlace>(128)
             for (place in cachedCorePlaces) {
                 if (place.tier.level <= maxTierLevel &&
                     place.lat in minLat..maxLat &&
@@ -214,7 +214,6 @@ object OfflineIranGazetteer {
             var bestPlace: OfflinePlace? = null
             var bestDist = Double.MAX_VALUE
 
-            // Prefer nearby villages within ~20km if closer than regional city/district
             val centerLatCell = floor(lat * 2.0).toInt()
             val centerLonCell = floor(lon * 2.0).toInt()
             for (dLat in -1..1) {
@@ -231,9 +230,7 @@ object OfflineIranGazetteer {
             }
             for (core in cachedCorePlaces) {
                 val d = haversineKm(lat, lon, core.lat, core.lon)
-                // Slight tie-breaker preference for city/district if within 1.5km of a village point
-                val weighted = if (bestPlace != null && d > bestDist + 1.2) d else d
-                if (weighted < bestDist) {
+                if (d < bestDist) {
                     bestDist = d
                     bestPlace = core
                 }

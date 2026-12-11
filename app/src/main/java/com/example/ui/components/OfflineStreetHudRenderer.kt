@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.data.OfflinePlace
+import com.example.data.OfflineRoadSegment
 import com.example.data.PlaceTier
 import com.example.ui.theme.AmberFlasher
 import com.example.ui.theme.CockpitObsidian
@@ -23,6 +24,7 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 internal object OfflineStreetHudRenderer {
@@ -32,19 +34,27 @@ internal object OfflineStreetHudRenderer {
 
     private val laneDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
     private val alleyDashEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 6f), 0f)
+    private val ruralDashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
     private val radarDashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
     private val villageBorderDash = PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f)
 
-    fun drawLocalRoadNetwork(
+    /**
+     * Draws a connected rural road network (جاده‌های روستایی و راه‌های ارتباطی روستا به جاده اصلی):
+     * 1. Minimum Spanning Tree (MST) + secondary loop links across visible villages, districts & counties.
+     * 2. Direct feeder spur roads connecting villages to the nearest vertex on downloaded Iran highways/roads.
+     */
+    fun drawRuralRoadNetwork(
         drawScope: DrawScope,
         centerLat: Double,
         centerLon: Double,
         zoomLevel: Float,
         worldPx: Double,
-        places: List<OfflinePlace>,
+        visiblePlaces: List<OfflinePlace>,
+        visibleRoads: List<OfflineRoadSegment>,
+        isOnLightMapTiles: Boolean,
         project: (Double, Double) -> Offset
     ) {
-        if (zoomLevel < 8.4f || places.isEmpty()) return
+        if (zoomLevel < 8.0f || visiblePlaces.isEmpty()) return
 
         val w = drawScope.size.width
         val h = drawScope.size.height
@@ -52,59 +62,218 @@ internal object OfflineStreetHudRenderer {
         val cosLat = cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
         val halfLatSpan = ((h / 2.0) / worldPx) * 360.0 * cosLat * 1.4
 
-        val localNodes = places.filter {
+        val nodes = visiblePlaces.filter {
             it.lat in (centerLat - halfLatSpan)..(centerLat + halfLatSpan) &&
                 it.lon in (centerLon - halfLonSpan)..(centerLon + halfLonSpan)
-        }.take(65)
+        }.take(75)
 
-        if (localNodes.size < 2) return
+        if (nodes.isEmpty()) return
 
-        // Connect each city/district/village node to its 2 nearest neighbors as offline rural & arterial roads
-        val drawnPairs = HashSet<Long>()
-        val roadStroke = ((zoomLevel - 7.5f) * 0.42f).coerceIn(1.1f, 3.6f)
+        val casingStroke = ((zoomLevel - 7.5f) * 0.55f).coerceIn(2.4f, 8.2f)
+        val coreStroke = (casingStroke * 0.58f).coerceIn(1.4f, 4.8f)
 
-        for (i in localNodes.indices) {
-            val a = localNodes[i]
-            val ptA = project(a.lat, a.lon)
-            val nearestNeighbors = localNodes.indices
-                .asSequence()
-                .filter { it != i }
-                .map { j ->
-                    val b = localNodes[j]
-                    val dLat = a.lat - b.lat
-                    val dLon = a.lon - b.lon
-                    j to (dLat * dLat + dLon * dLon)
+        val shoulderColor = if (isOnLightMapTiles) {
+            Color(0xFF0F172A).copy(alpha = 0.65f)
+        } else {
+            AmberFlasher.copy(alpha = 0.32f)
+        }
+        val ruralFillColor = if (isOnLightMapTiles) {
+            Color(0xFFF59E0B).copy(alpha = 0.88f)
+        } else {
+            Color(0xFFFBBF24).copy(alpha = 0.68f)
+        }
+        val centerlineColor = if (isOnLightMapTiles) {
+            Color(0xFFFEF3C7).copy(alpha = 0.85f)
+        } else {
+            ElectricCyan.copy(alpha = 0.55f)
+        }
+
+        // 1. Prim's MST across visible settlements so every village connects into a continuous rural road tree
+        val n = nodes.size
+        if (n >= 2) {
+            val inTree = BooleanArray(n)
+            val minDistSq = DoubleArray(n) { Double.MAX_VALUE }
+            val parent = IntArray(n) { -1 }
+            minDistSq[0] = 0.0
+
+            val drawnPairs = HashSet<Long>(n * 3)
+
+            for (step in 0 until n) {
+                var u = -1
+                var best = Double.MAX_VALUE
+                for (i in 0 until n) {
+                    if (!inTree[i] && minDistSq[i] < best) {
+                        best = minDistSq[i]
+                        u = i
+                    }
                 }
-                .sortedBy { it.second }
-                .take(2)
-                .toList()
+                if (u == -1) break
+                inTree[u] = true
 
-            for ((j, distSq) in nearestNeighbors) {
-                if (distSq > 0.72) continue
-                val pairKey = if (i < j) (i.toLong() shl 16) or j.toLong() else (j.toLong() shl 16) or i.toLong()
-                if (!drawnPairs.add(pairKey)) continue
-
-                val b = localNodes[j]
-                val ptB = project(b.lat, b.lon)
-
-                val midX = (ptA.x + ptB.x) * 0.5f + ((ptB.y - ptA.y) * 0.08f)
-                val midY = (ptA.y + ptB.y) * 0.5f - ((ptB.x - ptA.x) * 0.08f)
-                val roadPath = Path().apply {
-                    moveTo(ptA.x, ptA.y)
-                    quadraticTo(midX, midY, ptB.x, ptB.y)
+                val p = parent[u]
+                if (p != -1 && best <= 1.2) {
+                    val key = if (p < u) (p.toLong() shl 16) or u.toLong() else (u.toLong() shl 16) or p.toLong()
+                    if (drawnPairs.add(key)) {
+                        drawCurvedRuralRoad(
+                            drawScope = drawScope,
+                            a = nodes[p],
+                            b = nodes[u],
+                            casingStroke = casingStroke,
+                            coreStroke = coreStroke,
+                            shoulderColor = shoulderColor,
+                            ruralFillColor = ruralFillColor,
+                            centerlineColor = centerlineColor,
+                            project = project
+                        )
+                    }
                 }
-                val isRuralLink = a.tier == PlaceTier.VILLAGE || b.tier == PlaceTier.VILLAGE
-                drawScope.drawPath(
-                    path = roadPath,
-                    color = (if (isRuralLink) EmeraldEngine else ElectricCyan).copy(alpha = 0.16f),
-                    style = Stroke(width = roadStroke + 2.0f, cap = StrokeCap.Round)
-                )
-                drawScope.drawPath(
-                    path = roadPath,
-                    color = (if (isRuralLink) ElectricCyan else AmberFlasher).copy(alpha = 0.30f),
-                    style = Stroke(width = roadStroke, cap = StrokeCap.Round)
-                )
+
+                for (v in 0 until n) {
+                    if (!inTree[v]) {
+                        val dLat = nodes[u].lat - nodes[v].lat
+                        val dLon = nodes[u].lon - nodes[v].lon
+                        val dSq = dLat * dLat + dLon * dLon
+                        if (dSq < minDistSq[v]) {
+                            minDistSq[v] = dSq
+                            parent[v] = u
+                        }
+                    }
+                }
             }
+
+            // Secondary loop edges so neighboring villages don't have dead-end single-tree corridors
+            for (i in 0 until n) {
+                var secondBestIdx = -1
+                var secondBestDist = Double.MAX_VALUE
+                for (j in 0 until n) {
+                    if (i == j) continue
+                    val key = if (i < j) (i.toLong() shl 16) or j.toLong() else (j.toLong() shl 16) or i.toLong()
+                    if (drawnPairs.contains(key)) continue
+                    val dLat = nodes[i].lat - nodes[j].lat
+                    val dLon = nodes[i].lon - nodes[j].lon
+                    val dSq = dLat * dLat + dLon * dLon
+                    if (dSq < 0.25 && dSq < secondBestDist) {
+                        secondBestDist = dSq
+                        secondBestIdx = j
+                    }
+                }
+                if (secondBestIdx != -1) {
+                    val key = if (i < secondBestIdx) (i.toLong() shl 16) or secondBestIdx.toLong() else (secondBestIdx.toLong() shl 16) or i.toLong()
+                    if (drawnPairs.add(key)) {
+                        drawCurvedRuralRoad(
+                            drawScope = drawScope,
+                            a = nodes[i],
+                            b = nodes[secondBestIdx],
+                            casingStroke = casingStroke * 0.85f,
+                            coreStroke = coreStroke * 0.85f,
+                            shoulderColor = shoulderColor,
+                            ruralFillColor = ruralFillColor.copy(alpha = 0.72f),
+                            centerlineColor = centerlineColor,
+                            project = project
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Feeder Spur Roads connecting visible villages/districts directly onto the nearest highway/trunk road
+        if (visibleRoads.isNotEmpty()) {
+            val roadVertices = ArrayList<Pair<Double, Double>>(256)
+            for (seg in visibleRoads) {
+                for (k in seg.points.indices step 2) {
+                    roadVertices.add(seg.points[k])
+                }
+            }
+            if (roadVertices.isNotEmpty()) {
+                for (node in nodes.take(35)) {
+                    var bestPt: Pair<Double, Double>? = null
+                    var bestDist = Double.MAX_VALUE
+                    for (rv in roadVertices) {
+                        val dLat = node.lat - rv.first
+                        val dLon = node.lon - rv.second
+                        val dSq = dLat * dLat + dLon * dLon
+                        if (dSq < bestDist) {
+                            bestDist = dSq
+                            bestPt = rv
+                        }
+                    }
+                    if (bestPt != null && bestDist in 0.00001..0.35) {
+                        val aPt = project(node.lat, node.lon)
+                        val bPt = project(bestPt.first, bestPt.second)
+                        val midX = (aPt.x + bPt.x) * 0.5f - (bPt.y - aPt.y) * 0.06f
+                        val midY = (aPt.y + bPt.y) * 0.5f + (bPt.x - aPt.x) * 0.06f
+                        val spurPath = Path().apply {
+                            moveTo(aPt.x, aPt.y)
+                            quadraticTo(midX, midY, bPt.x, bPt.y)
+                        }
+                        drawScope.drawPath(
+                            path = spurPath,
+                            color = shoulderColor,
+                            style = Stroke(width = casingStroke * 0.9f, cap = StrokeCap.Round)
+                        )
+                        drawScope.drawPath(
+                            path = spurPath,
+                            color = EmeraldEngine.copy(alpha = if (isOnLightMapTiles) 0.85f else 0.55f),
+                            style = Stroke(width = coreStroke * 0.9f, cap = StrokeCap.Round, pathEffect = ruralDashEffect)
+                        )
+                        // Highway junction tick
+                        drawScope.drawCircle(
+                            color = ruralFillColor,
+                            radius = (coreStroke * 1.1f).coerceIn(2.2f, 5.5f),
+                            center = bPt
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawCurvedRuralRoad(
+        drawScope: DrawScope,
+        a: OfflinePlace,
+        b: OfflinePlace,
+        casingStroke: Float,
+        coreStroke: Float,
+        shoulderColor: Color,
+        ruralFillColor: Color,
+        centerlineColor: Color,
+        project: (Double, Double) -> Offset
+    ) {
+        val ptA = project(a.lat, a.lon)
+        val ptB = project(b.lat, b.lon)
+        val dx = ptB.x - ptA.x
+        val dy = ptB.y - ptA.y
+        val len = sqrt(dx * dx + dy * dy)
+        if (len < 6f) return
+
+        // Deterministic gentle terrain S-curve deflection
+        val hashSign = if (((placeHash(a.lat, a.lon, a.nameFa) xor placeHash(b.lat, b.lon, b.nameFa)) and 1) == 0) 1f else -1f
+        val bend = (len * 0.11f).coerceAtMost(42f) * hashSign
+        val nx = -dy / len
+        val ny = dx / len
+        val ctrl1 = Offset(ptA.x + dx * 0.35f + nx * bend, ptA.y + dy * 0.35f + ny * bend)
+        val ctrl2 = Offset(ptA.x + dx * 0.68f - nx * bend * 0.65f, ptA.y + dy * 0.68f - ny * bend * 0.65f)
+
+        val roadPath = Path().apply {
+            moveTo(ptA.x, ptA.y)
+            cubicTo(ctrl1.x, ctrl1.y, ctrl2.x, ctrl2.y, ptB.x, ptB.y)
+        }
+        drawScope.drawPath(
+            path = roadPath,
+            color = shoulderColor,
+            style = Stroke(width = casingStroke, cap = StrokeCap.Round)
+        )
+        drawScope.drawPath(
+            path = roadPath,
+            color = ruralFillColor,
+            style = Stroke(width = coreStroke, cap = StrokeCap.Round)
+        )
+        if (coreStroke >= 2.0f) {
+            drawScope.drawPath(
+                path = roadPath,
+                color = centerlineColor,
+                style = Stroke(width = 1.1f, pathEffect = ruralDashEffect)
+            )
         }
     }
 
@@ -117,6 +286,7 @@ internal object OfflineStreetHudRenderer {
         zoomLevel: Float,
         worldPx: Double,
         visiblePlaces: List<OfflinePlace>,
+        drawHouses: Boolean,
         project: (Double, Double) -> Offset
     ) {
         if (zoomLevel < 11.4f || visiblePlaces.isEmpty()) return
@@ -124,7 +294,7 @@ internal object OfflineStreetHudRenderer {
         val w = drawScope.size.width
         val h = drawScope.size.height
         val villageAlpha = ((zoomLevel - 11.4f) / 1.8f).coerceIn(0.22f, 1f)
-        val villageHouseAlpha = ((zoomLevel - 13.0f) / 1.6f).coerceIn(0f, 1f)
+        val villageHouseAlpha = if (drawHouses) ((zoomLevel - 13.0f) / 1.6f).coerceIn(0f, 1f) else 0f
 
         val villages = visiblePlaces.filter {
             it.tier == PlaceTier.VILLAGE || it.tier == PlaceTier.DISTRICT_CENTER
@@ -135,7 +305,6 @@ internal object OfflineStreetHudRenderer {
             if (centerPt.x !in -240f..(w + 240f) || centerPt.y !in -240f..(h + 240f)) continue
 
             val seed = placeHash(place.lat, place.lon, place.nameFa)
-            // ~180m - 260m village radius in conformal Mercator units so it scales cleanly with zoom
             val baseNormR = if (place.tier == PlaceTier.DISTRICT_CENTER) {
                 BLOCK_NORM * 1.45
             } else {
@@ -144,17 +313,13 @@ internal object OfflineStreetHudRenderer {
             val radiusPx = (baseNormR * worldPx).toFloat()
             if (radiusPx < 10f) continue
 
-            // 1. Geometric polygonal village perimeter (مرز هندسی نقشه روستا)
             val sides = 7 + (abs(seed shr 3) % 3)
             val boundaryPath = Path()
-            val ringVertices = ArrayList<Offset>(sides)
             for (s in 0 until sides) {
                 val angle = (2.0 * PI * s / sides) + (((seed shr (s % 12)) and 0x7) - 3.5) * 0.04
                 val rFactor = 0.80f + (((seed shr ((s * 3) % 16)) and 0x7) / 18f)
                 val vx = centerPt.x + (cos(angle) * radiusPx * rFactor).toFloat()
                 val vy = centerPt.y + (sin(angle) * radiusPx * rFactor).toFloat()
-                val vPt = Offset(vx, vy)
-                ringVertices.add(vPt)
                 if (s == 0) boundaryPath.moveTo(vx, vy) else boundaryPath.lineTo(vx, vy)
             }
             boundaryPath.close()
@@ -165,17 +330,15 @@ internal object OfflineStreetHudRenderer {
             )
             drawScope.drawPath(
                 path = boundaryPath,
-                color = EmeraldEngine.copy(alpha = 0.50f * villageAlpha),
+                color = EmeraldEngine.copy(alpha = 0.55f * villageAlpha),
                 style = Stroke(width = 1.6f, pathEffect = villageBorderDash)
             )
 
-            // 2. Radial rural lanes inside village perimeter (کوچه‌های هندسی روستا)
+            // Radial rural lanes inside village perimeter
             val laneCount = 4 + (abs(seed shr 6) % 2)
             val laneWidth = (radiusPx * 0.045f).coerceIn(1.4f, 8.5f)
-            val laneAngles = DoubleArray(laneCount)
             for (l in 0 until laneCount) {
                 val a = (2.0 * PI * l / laneCount) + ((seed and 0xF) * 0.05)
-                laneAngles[l] = a
                 val endPt = Offset(
                     centerPt.x + (cos(a) * radiusPx * 0.96f).toFloat(),
                     centerPt.y + (sin(a) * radiusPx * 0.96f).toFloat()
@@ -190,21 +353,6 @@ internal object OfflineStreetHudRenderer {
                 )
             }
 
-            // Central village geometric square (میدان مرکزی روستا)
-            val plazaR = (radiusPx * 0.11f).coerceIn(3.5f, 16f)
-            drawScope.drawCircle(
-                color = CockpitObsidian,
-                radius = plazaR,
-                center = centerPt
-            )
-            drawScope.drawCircle(
-                color = ElectricCyan.copy(alpha = 0.65f * villageAlpha),
-                radius = plazaR,
-                center = centerPt,
-                style = Stroke(width = 1.4f)
-            )
-
-            // 3. Geometric HUD village houses clustered along rural lanes (شکل هندسی خانه‌های روستا)
             if (villageHouseAlpha > 0.05f && radiusPx >= 24f) {
                 val houseSizeBase = (radiusPx * 0.19f).coerceIn(7f, 44f)
                 val rings = if (zoomLevel >= 15.2f) 2 else 1
@@ -296,7 +444,6 @@ internal object OfflineStreetHudRenderer {
                 val isAvenueX = (abs(gx) % 3L) == 0L
                 val isAvenueY = (abs(gy) % 3L) == 0L
 
-                // 1. Primary & Secondary HUD Streets along block boundaries
                 val streetW = (if (isAvenueX) blockPx * 0.11f else blockPx * 0.065f).coerceIn(2.0f, 26f)
                 if (isAvenueX || drawSecondaryStreets) {
                     drawHudRoadSegment(
@@ -323,30 +470,15 @@ internal object OfflineStreetHudRenderer {
                     )
                 }
 
-                // Roundabout HUD geometry at major 3x3 intersections
                 if (isAvenueX && isAvenueY && zoomLevel >= 14.5f) {
                     val rbRadius = (blockPx * 0.12f).coerceIn(6f, 34f)
-                    drawScope.drawCircle(
-                        color = CockpitObsidian,
-                        radius = rbRadius,
-                        center = Offset(x0, y0)
-                    )
-                    drawScope.drawCircle(
-                        color = ElectricCyan.copy(alpha = 0.65f * detailAlpha),
-                        radius = rbRadius,
-                        center = Offset(x0, y0),
-                        style = Stroke(width = 1.8f)
-                    )
-                    drawScope.drawCircle(
-                        color = EmeraldEngine.copy(alpha = 0.25f * detailAlpha),
-                        radius = rbRadius * 0.45f,
-                        center = Offset(x0, y0)
-                    )
+                    drawScope.drawCircle(CockpitObsidian, rbRadius, Offset(x0, y0))
+                    drawScope.drawCircle(ElectricCyan.copy(alpha = 0.65f * detailAlpha), rbRadius, Offset(x0, y0), style = Stroke(width = 1.8f))
+                    drawScope.drawCircle(EmeraldEngine.copy(alpha = 0.25f * detailAlpha), rbRadius * 0.45f, Offset(x0, y0))
                 }
 
                 if (!isUrbanCore || zoomLevel < 13.8f) continue
 
-                // 2. Geometric HUD Alleys (کوچه‌ها) inside the block
                 val alleyAlpha = ((zoomLevel - 13.8f) / 1.4f).coerceIn(0f, 1f)
                 val alleyStroke = (blockPx * 0.030f).coerceIn(1.3f, 9f)
                 val inset = streetW * 0.65f
@@ -379,7 +511,6 @@ internal object OfflineStreetHudRenderer {
                     )
                 }
 
-                // 3. Geometric HUD Houses / Buildings (شکل خانه‌ها به صورت ترسیم هندسی)
                 if (houseAlpha > 0.04f && blockPx >= 30f) {
                     drawBlockHudHouses(
                         drawScope = drawScope,
@@ -403,32 +534,31 @@ internal object OfflineStreetHudRenderer {
         drawScope: DrawScope,
         pin: Offset,
         zoomLevel: Float,
-        worldPx: Double,
         lat: Double
     ) {
-        if (zoomLevel < 14.2f) return
+        if (zoomLevel < 14.0f) return
 
         val metersPerPx = (156543.03392 * cos(Math.toRadians(lat))) / 2.0.pow(zoomLevel.toDouble())
         val w = drawScope.size.width
 
-        listOf(50.0 to 0.35f, 120.0 to 0.20f).forEach { (meters, alpha) ->
+        listOf(50.0 to 0.42f, 120.0 to 0.24f).forEach { (meters, alpha) ->
             val rPx = (meters / metersPerPx).toFloat()
             if (rPx in 22f..(w * 0.48f)) {
                 drawScope.drawCircle(
                     color = ElectricCyan.copy(alpha = alpha),
                     radius = rPx,
                     center = pin,
-                    style = Stroke(width = 1.4f, pathEffect = radarDashEffect)
+                    style = Stroke(width = 1.6f, pathEffect = radarDashEffect)
                 )
             }
         }
 
         val tickInner = 18f
         val tickOuter = 28f
-        drawScope.drawLine(ElectricCyan.copy(alpha = 0.6f), Offset(pin.x - tickOuter, pin.y), Offset(pin.x - tickInner, pin.y), 1.6f)
-        drawScope.drawLine(ElectricCyan.copy(alpha = 0.6f), Offset(pin.x + tickInner, pin.y), Offset(pin.x + tickOuter, pin.y), 1.6f)
-        drawScope.drawLine(ElectricCyan.copy(alpha = 0.6f), Offset(pin.x, pin.y - tickOuter), Offset(pin.x, pin.y - tickInner), 1.6f)
-        drawScope.drawLine(ElectricCyan.copy(alpha = 0.6f), Offset(pin.x, pin.y + tickInner), Offset(pin.x, pin.y + tickOuter), 1.6f)
+        drawScope.drawLine(ElectricCyan.copy(alpha = 0.7f), Offset(pin.x - tickOuter, pin.y), Offset(pin.x - tickInner, pin.y), 1.8f)
+        drawScope.drawLine(ElectricCyan.copy(alpha = 0.7f), Offset(pin.x + tickInner, pin.y), Offset(pin.x + tickOuter, pin.y), 1.8f)
+        drawScope.drawLine(ElectricCyan.copy(alpha = 0.7f), Offset(pin.x, pin.y - tickOuter), Offset(pin.x, pin.y - tickInner), 1.8f)
+        drawScope.drawLine(ElectricCyan.copy(alpha = 0.7f), Offset(pin.x, pin.y + tickInner), Offset(pin.x, pin.y + tickOuter), 1.8f)
     }
 
     private fun drawHudRoadSegment(
@@ -440,25 +570,9 @@ internal object OfflineStreetHudRenderer {
         alpha: Float,
         drawCenterline: Boolean
     ) {
-        val edgeColor = if (isPrimary) {
-            AmberFlasher.copy(alpha = 0.42f * alpha)
-        } else {
-            ElectricCyan.copy(alpha = 0.28f * alpha)
-        }
-        drawScope.drawLine(
-            color = edgeColor,
-            start = start,
-            end = end,
-            strokeWidth = widthPx + 2.2f,
-            cap = StrokeCap.Square
-        )
-        drawScope.drawLine(
-            color = Color(0xFF0A1424).copy(alpha = 0.92f * alpha),
-            start = start,
-            end = end,
-            strokeWidth = (widthPx - 1.2f).coerceAtLeast(1f),
-            cap = StrokeCap.Square
-        )
+        val edgeColor = if (isPrimary) AmberFlasher.copy(alpha = 0.42f * alpha) else ElectricCyan.copy(alpha = 0.28f * alpha)
+        drawScope.drawLine(edgeColor, start, end, strokeWidth = widthPx + 2.2f, cap = StrokeCap.Square)
+        drawScope.drawLine(Color(0xFF0A1424).copy(alpha = 0.92f * alpha), start, end, strokeWidth = (widthPx - 1.2f).coerceAtLeast(1f), cap = StrokeCap.Square)
         if (drawCenterline && widthPx >= 5f) {
             drawScope.drawLine(
                 color = (if (isPrimary) AmberFlasher else ElectricCyan).copy(alpha = 0.50f * alpha),
@@ -478,42 +592,15 @@ internal object OfflineStreetHudRenderer {
         alpha: Float,
         isCulDeSac: Boolean
     ) {
-        drawScope.drawLine(
-            color = ElectricCyan.copy(alpha = 0.24f * alpha),
-            start = start,
-            end = end,
-            strokeWidth = widthPx + 1.4f,
-            cap = StrokeCap.Round
-        )
-        drawScope.drawLine(
-            color = Color(0xFF0B182C).copy(alpha = 0.9f * alpha),
-            start = start,
-            end = end,
-            strokeWidth = (widthPx - 0.8f).coerceAtLeast(0.8f),
-            cap = StrokeCap.Round
-        )
+        drawScope.drawLine(ElectricCyan.copy(alpha = 0.24f * alpha), start, end, strokeWidth = widthPx + 1.4f, cap = StrokeCap.Round)
+        drawScope.drawLine(Color(0xFF0B182C).copy(alpha = 0.9f * alpha), start, end, strokeWidth = (widthPx - 0.8f).coerceAtLeast(0.8f), cap = StrokeCap.Round)
         if (widthPx >= 2.8f) {
-            drawScope.drawLine(
-                color = ElectricCyan.copy(alpha = 0.35f * alpha),
-                start = start,
-                end = end,
-                strokeWidth = 0.9f,
-                pathEffect = alleyDashEffect
-            )
+            drawScope.drawLine(ElectricCyan.copy(alpha = 0.35f * alpha), start, end, strokeWidth = 0.9f, pathEffect = alleyDashEffect)
         }
         if (isCulDeSac) {
             val turnaroundR = (widthPx * 1.15f).coerceIn(2.5f, 10f)
-            drawScope.drawCircle(
-                color = Color(0xFF0B182C).copy(alpha = 0.9f * alpha),
-                radius = turnaroundR,
-                center = end
-            )
-            drawScope.drawCircle(
-                color = ElectricCyan.copy(alpha = 0.38f * alpha),
-                radius = turnaroundR,
-                center = end,
-                style = Stroke(width = 1.1f)
-            )
+            drawScope.drawCircle(Color(0xFF0B182C).copy(alpha = 0.9f * alpha), turnaroundR, end)
+            drawScope.drawCircle(ElectricCyan.copy(alpha = 0.38f * alpha), turnaroundR, end, style = Stroke(width = 1.1f))
         }
     }
 
@@ -573,9 +660,6 @@ internal object OfflineStreetHudRenderer {
         }
     }
 
-    /**
-     * Draws an unmistakable geometric HUD house shape (شکل هندسی خانه با سقف شیروانی، حیاط مرکزی یا پلان ال‌شکل).
-     */
     private fun drawGeometricHudHouse(
         drawScope: DrawScope,
         left: Float,
@@ -599,7 +683,6 @@ internal object OfflineStreetHudRenderer {
 
         when (shapeType) {
             0, 1 -> {
-                // Classic Geometric Pitched-Roof House Silhouette (خانه پنج‌ضلعی با سقف شیروانی)
                 val roofY = top + height * 0.36f
                 val midX = left + width * 0.5f
                 val housePath = Path().apply {
@@ -613,14 +696,8 @@ internal object OfflineStreetHudRenderer {
                 drawScope.drawPath(housePath, fillColor)
                 drawScope.drawPath(housePath, strokeColor, style = Stroke(width = strokeW, join = StrokeJoin.Miter))
 
-                // Eave line & subtle geometric doorway at base
                 if (width >= 10f && height >= 10f) {
-                    drawScope.drawLine(
-                        color = strokeColor.copy(alpha = 0.42f * alpha),
-                        start = Offset(left + 1.5f, roofY),
-                        end = Offset(left + width - 1.5f, roofY),
-                        strokeWidth = 0.9f
-                    )
+                    drawScope.drawLine(strokeColor.copy(alpha = 0.42f * alpha), Offset(left + 1.5f, roofY), Offset(left + width - 1.5f, roofY), 0.9f)
                     if (zoomLevel >= 15.5f && width >= 14f) {
                         val doorW = (width * 0.24f).coerceIn(2.5f, 10f)
                         val doorH = (height * 0.28f).coerceIn(3f, 12f)
@@ -634,7 +711,6 @@ internal object OfflineStreetHudRenderer {
                 }
             }
             2 -> {
-                // L-Shaped Geometric House with Ridge Accent
                 val wingW = width * 0.54f
                 val wingH = height * 0.50f
                 val path = Path().apply {
@@ -648,57 +724,19 @@ internal object OfflineStreetHudRenderer {
                 }
                 drawScope.drawPath(path, fillColor)
                 drawScope.drawPath(path, strokeColor, style = Stroke(width = strokeW, join = StrokeJoin.Miter))
-
-                if (zoomLevel >= 16.0f && width >= 14f) {
-                    drawScope.drawLine(
-                        color = strokeColor.copy(alpha = 0.45f * alpha),
-                        start = Offset(left + wingW * 0.5f, top + wingH * 0.5f),
-                        end = Offset(left + width - 2f, top + wingH * 0.5f),
-                        strokeWidth = 0.9f
-                    )
-                }
             }
             else -> {
-                // Traditional Courtyard House Compound (خانه حیاط‌دار هندسی با بام شیروانی)
-                drawScope.drawRect(
-                    color = fillColor,
-                    topLeft = Offset(left, top),
-                    size = Size(width, height)
-                )
-                drawScope.drawRect(
-                    color = strokeColor,
-                    topLeft = Offset(left, top),
-                    size = Size(width, height),
-                    style = Stroke(width = strokeW)
-                )
+                drawScope.drawRect(fillColor, Offset(left, top), Size(width, height))
+                drawScope.drawRect(strokeColor, Offset(left, top), Size(width, height), style = Stroke(width = strokeW))
                 if (width > 12f && height > 12f) {
                     val courtX = left + width * 0.26f
                     val courtY = top + height * 0.34f
                     val courtW = width * 0.48f
                     val courtH = height * 0.44f
-                    drawScope.drawRect(
-                        color = CockpitObsidian.copy(alpha = 0.85f * alpha),
-                        topLeft = Offset(courtX, courtY),
-                        size = Size(courtW, courtH)
-                    )
-                    drawScope.drawRect(
-                        color = strokeColor.copy(alpha = 0.48f * alpha),
-                        topLeft = Offset(courtX, courtY),
-                        size = Size(courtW, courtH),
-                        style = Stroke(width = 0.95f)
-                    )
+                    drawScope.drawRect(CockpitObsidian.copy(alpha = 0.85f * alpha), Offset(courtX, courtY), Size(courtW, courtH))
+                    drawScope.drawRect(strokeColor.copy(alpha = 0.48f * alpha), Offset(courtX, courtY), Size(courtW, courtH), style = Stroke(width = 0.95f))
                 }
             }
-        }
-
-        if (zoomLevel >= 18.0f && width >= 18f) {
-            val tick = 3.5f
-            drawScope.drawLine(
-                color = AmberFlasher.copy(alpha = 0.55f * alpha),
-                start = Offset(left, top),
-                end = Offset(left + tick, top + tick),
-                strokeWidth = 1f
-            )
         }
     }
 

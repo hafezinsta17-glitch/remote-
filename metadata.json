@@ -1,5 +1,5 @@
 {
-  "name": "کی‌لس هوشمند",
+  "name": "KeyLess",
   "description": "کنترل از راه دور خودرو از طریق پیامک با نمایشگر تعاملی و تنظیمات دستورات",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

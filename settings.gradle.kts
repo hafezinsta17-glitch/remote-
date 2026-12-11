@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "KeylessCar"
+rootProject.name = "KeyLess"
 
 include(":app")

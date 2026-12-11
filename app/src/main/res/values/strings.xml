@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">کی‌لس هوشمند</string>
+    <string name="app_name">KeyLess</string>
     <string name="nav_remote">ریموت</string>
     <string name="nav_settings">تنظیمات</string>
     <string name="status_locked">قفل است</string>

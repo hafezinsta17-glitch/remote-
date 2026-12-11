@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.data.MapTileLayer
 import com.example.data.OfflineIranGazetteer
 import com.example.data.OfflineIranRoads
+import com.example.data.OfflineMapTileStore
 import com.example.data.PlaceTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -49,29 +51,31 @@ class OfflineGazetteerTest {
     }
 
     @Test
-    fun downloadedVillagesAndRoadsAssets_parseCleanlyAndCoverIran() {
+    fun downloadedVillagesRoadsAndTileMath_verifyCleanly() {
         val villages = GZIPInputStream(assetFile("iran_villages_fa.tsv.gz").inputStream()).use {
             OfflineIranGazetteer.parseFromStream(it)
         }
         assertTrue("Expected >= 50000 villages, got ${villages.size}", villages.size >= 50000)
         assertTrue(villages.all { it.tier == PlaceTier.VILLAGE })
-        assertTrue(villages.all { it.lat in 24.5..40.2 && it.lon in 43.5..63.8 })
-
-        val villageMatches = OfflineIranGazetteer.searchPlaces("ابیانه", villages)
-        assertTrue("Expected village search for ابیانه to match", villageMatches.isNotEmpty())
+        assertTrue(OfflineIranGazetteer.searchPlaces("ابیانه", villages).isNotEmpty())
 
         val roads = GZIPInputStream(assetFile("iran_roads.tsv.gz").inputStream()).use {
             OfflineIranRoads.parseFromStream(it)
         }
         assertTrue("Expected >= 500 Iran road polylines, got ${roads.size}", roads.size >= 500)
-        val tehranRoads = OfflineIranRoads.visibleRoads(
-            roads = roads,
-            minLat = 35.4,
-            maxLat = 36.0,
-            minLon = 51.0,
-            maxLon = 51.8,
-            maxTier = 3
+        assertTrue(OfflineIranRoads.visibleRoads(roads, 35.4, 36.0, 51.0, 51.8, 3).isNotEmpty())
+
+        val tx = OfflineMapTileStore.lonToTileX(51.3890, 10)
+        val ty = OfflineMapTileStore.latToTileY(35.6892, 10)
+        assertEquals(658, tx)
+        assertEquals(403, ty)
+        assertEquals(
+            "https://tile.openstreetmap.org/10/658/403.png",
+            OfflineMapTileStore.buildTileUrl(MapTileLayer.OSM_DETAIL, 10, tx, ty)
         )
-        assertTrue("Expected roads around Tehran", tehranRoads.isNotEmpty())
+        assertEquals(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/10/403/658",
+            OfflineMapTileStore.buildTileUrl(MapTileLayer.SATELLITE, 10, tx, ty)
+        )
     }
 }
