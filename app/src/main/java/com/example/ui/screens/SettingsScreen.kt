@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -113,6 +114,7 @@ fun SettingsScreen(
     var autoPrefixPin by remember(currentSettings) { mutableStateOf(currentSettings.autoPrefixPin) }
     var directSmsMode by remember(currentSettings) { mutableStateOf(currentSettings.directSmsMode) }
     var biometricLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.biometricLockEnabled) }
+    var portalUrl by remember(currentSettings) { mutableStateOf(currentSettings.portalUrl) }
     var biometricFeedback by remember { mutableStateOf<String?>(null) }
 
     var unlockCmd by remember(currentSettings) { mutableStateOf(currentSettings.unlockCommand) }
@@ -131,6 +133,7 @@ fun SettingsScreen(
         autoPrefixPin = currentSettings.autoPrefixPin
         directSmsMode = currentSettings.directSmsMode
         biometricLockEnabled = currentSettings.biometricLockEnabled
+        portalUrl = currentSettings.portalUrl
         unlockCmd = currentSettings.unlockCommand
         lockCmd = currentSettings.lockCommand
         startCmd = currentSettings.engineStartCommand
@@ -149,6 +152,7 @@ fun SettingsScreen(
         directSmsMode = directSmsMode,
         biometricLockEnabled = biometricLockEnabled,
         onboardingCompleted = true,
+        portalUrl = portalUrl,
         unlockCommand = unlockCmd,
         lockCommand = lockCmd,
         engineStartCommand = startCmd,
@@ -289,6 +293,30 @@ fun SettingsScreen(
                             colors = SwitchDefaults.colors(checkedTrackColor = ElectricCyan)
                         )
                     }
+                }
+
+                // Vehicle Web Portal URL Configuration
+                SettingsSectionCard(title = "پورتال تحت وب خودرو") {
+                    SettingsTextField(
+                        value = portalUrl,
+                        onValueChange = { portalUrl = it },
+                        label = "آدرس پورتال خودرو",
+                        placeholder = "https://panel.example.com یا 192.168.1.50",
+                        icon = Icons.Filled.Language,
+                        keyboardType = KeyboardType.Uri,
+                        isLtr = true,
+                        testTag = "input_portal_url"
+                    )
+                    val resolvedPortal = draftSettings.normalizedPortalUrl()
+                    Text(
+                        text = if (resolvedPortal.isNotEmpty()) {
+                            "آدرس فعال پورتال: $resolvedPortal"
+                        } else {
+                            "آدرس پنل تحت وب ردیاب یا سرویس آنلاین خودرو را وارد کنید تا از بخش پورتال باز شود."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (resolvedPortal.isNotEmpty()) EmeraldEngine else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 // Biometric / Fingerprint Security Settings

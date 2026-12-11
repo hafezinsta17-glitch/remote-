@@ -95,4 +95,13 @@ class KeylessSettingsTest {
         assertTrue(GpsSmsParser.phoneNumbersMatch("00989121234567", "9121234567"))
         assertFalse(GpsSmsParser.phoneNumbersMatch("09121234567", "09129999999"))
     }
+
+    @Test
+    fun normalizedPortalUrl_normalizesSchemesAndRejectsUnsafeUrls() {
+        assertEquals("https://panel.example.com", KeylessSettings(portalUrl = "panel.example.com").normalizedPortalUrl())
+        assertEquals("http://192.168.1.50:8080", KeylessSettings(portalUrl = "192.168.1.50:8080").normalizedPortalUrl())
+        assertEquals("https://gps.mycar.ir/login", KeylessSettings(portalUrl = "https://gps.mycar.ir/login").normalizedPortalUrl())
+        assertEquals("", KeylessSettings(portalUrl = "javascript:alert(1)").normalizedPortalUrl())
+        assertEquals("", KeylessSettings(portalUrl = "   ").normalizedPortalUrl())
+    }
 }

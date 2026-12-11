@@ -32,4 +32,7 @@
     <string name="tracker_title">ردیاب آفلاین خودرو</string>
     <string name="tracker_request_gps">استعلام موقعیت (SMS)</string>
     <string name="tracker_sync_inbox">خواندن پیامک‌های ورودی</string>
+    <string name="nav_portal">پورتال</string>
+    <string name="portal_title">پورتال خودرو</string>
+    <string name="settings_portal_url_label">آدرس پورتال خودرو</string>
 </resources>

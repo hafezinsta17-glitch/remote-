@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MyLocation
@@ -97,6 +98,7 @@ fun RemoteScreen(
     isSending: Boolean,
     onActionClick: (CarActionType) -> Unit,
     onCallClick: () -> Unit,
+    onOpenPortal: () -> Unit,
     onOpenTracker: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -128,10 +130,9 @@ fun RemoteScreen(
                     ) {
                         TopCockpitHeader(
                             settings = settings,
-                            hasLogs = smsLogs.isNotEmpty(),
                             hasTrackPoint = hasTrackPoint,
+                            onOpenPortal = onOpenPortal,
                             onOpenTracker = onOpenTracker,
-                            onOpenLogs = { showLogsSheet = true },
                             onOpenSettings = onOpenSettings
                         )
                         StatusChipBar(carState = carState, antiTheftEnabled = settings.antiTheftEnabled)
@@ -188,10 +189,9 @@ fun RemoteScreen(
                 ) {
                     TopCockpitHeader(
                         settings = settings,
-                        hasLogs = smsLogs.isNotEmpty(),
                         hasTrackPoint = hasTrackPoint,
+                        onOpenPortal = onOpenPortal,
                         onOpenTracker = onOpenTracker,
-                        onOpenLogs = { showLogsSheet = true },
                         onOpenSettings = onOpenSettings
                     )
 
@@ -290,12 +290,12 @@ fun RemoteScreen(
 @Composable
 private fun TopCockpitHeader(
     settings: KeylessSettings,
-    hasLogs: Boolean,
     hasTrackPoint: Boolean,
+    onOpenPortal: () -> Unit,
     onOpenTracker: () -> Unit,
-    onOpenLogs: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val portalConfigured = settings.normalizedPortalUrl().isNotEmpty()
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -366,6 +366,26 @@ private fun TopCockpitHeader(
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             IconButton(
+                onClick = onOpenPortal,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CockpitCard)
+                    .border(
+                        1.dp,
+                        if (portalConfigured) ElectricCyan.copy(alpha = 0.55f) else CockpitOutline,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .testTag("portal_nav_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Language,
+                    contentDescription = "پورتال خودرو",
+                    tint = if (portalConfigured) ElectricCyan else AmberFlasher
+                )
+            }
+
+            IconButton(
                 onClick = onOpenTracker,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -382,22 +402,6 @@ private fun TopCockpitHeader(
                     imageVector = Icons.Filled.MyLocation,
                     contentDescription = "ردیاب آفلاین خودرو",
                     tint = if (hasTrackPoint) EmeraldEngine else ElectricCyan
-                )
-            }
-
-            IconButton(
-                onClick = onOpenLogs,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CockpitCard)
-                    .border(1.dp, CockpitOutline, RoundedCornerShape(14.dp))
-                    .testTag("history_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.History,
-                    contentDescription = "تاریخچه پیامک‌ها",
-                    tint = if (hasLogs) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -520,7 +524,8 @@ private fun LatestSmsLogCard(
         onClick = onOpenHistory,
         modifier = modifier
             .fillMaxWidth()
-            .minimumInteractiveComponentSize(),
+            .minimumInteractiveComponentSize()
+            .testTag("history_button"),
         shape = RoundedCornerShape(14.dp),
         color = CockpitCard.copy(alpha = 0.7f),
         border = BorderStroke(1.dp, CockpitOutline.copy(alpha = 0.6f))
@@ -531,7 +536,10 @@ private fun LatestSmsLogCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             if (latest == null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Sms,
                         contentDescription = null,
@@ -545,6 +553,12 @@ private fun LatestSmsLogCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = "تاریخچه پیامک‌ها",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
             } else {
                 val statusColor = when (latest.status) {
                     SmsDispatchStatus.SENT, SmsDispatchStatus.COMPOSER_OPENED -> EmeraldEngine

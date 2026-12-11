@@ -29,6 +29,7 @@ class KeylessPreferencesRepository(private val context: Context) {
         val BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("biometric_lock_enabled")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val ANTI_THEFT_ENABLED = booleanPreferencesKey("anti_theft_enabled")
+        val PORTAL_URL = stringPreferencesKey("portal_url")
         val CMD_UNLOCK = stringPreferencesKey("cmd_unlock")
         val CMD_LOCK = stringPreferencesKey("cmd_lock")
         val CMD_ENGINE_START = stringPreferencesKey("cmd_engine_start")
@@ -51,6 +52,7 @@ class KeylessPreferencesRepository(private val context: Context) {
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK_ENABLED] ?: defaults.biometricLockEnabled,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: defaults.onboardingCompleted,
             antiTheftEnabled = prefs[Keys.ANTI_THEFT_ENABLED] ?: defaults.antiTheftEnabled,
+            portalUrl = prefs[Keys.PORTAL_URL] ?: defaults.portalUrl,
             unlockCommand = prefs[Keys.CMD_UNLOCK] ?: defaults.unlockCommand,
             lockCommand = prefs[Keys.CMD_LOCK] ?: defaults.lockCommand,
             engineStartCommand = prefs[Keys.CMD_ENGINE_START] ?: defaults.engineStartCommand,
@@ -77,6 +79,7 @@ class KeylessPreferencesRepository(private val context: Context) {
             prefs[Keys.BIOMETRIC_LOCK_ENABLED] = settings.biometricLockEnabled
             prefs[Keys.ONBOARDING_COMPLETED] = settings.onboardingCompleted
             prefs[Keys.ANTI_THEFT_ENABLED] = settings.antiTheftEnabled
+            prefs[Keys.PORTAL_URL] = settings.portalUrl.trim()
             prefs[Keys.CMD_UNLOCK] = settings.unlockCommand.ifBlank { "UNLOCK" }
             prefs[Keys.CMD_LOCK] = settings.lockCommand.ifBlank { "LOCK" }
             prefs[Keys.CMD_ENGINE_START] = settings.engineStartCommand.ifBlank { "START" }
@@ -113,6 +116,7 @@ class KeylessPreferencesRepository(private val context: Context) {
             val currentBiometric = prefs[Keys.BIOMETRIC_LOCK_ENABLED] ?: false
             val currentOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false
             val currentAntiTheft = prefs[Keys.ANTI_THEFT_ENABLED] ?: false
+            val currentPortalUrl = prefs[Keys.PORTAL_URL] ?: ""
             val currentTrackHistory = prefs[Keys.TRACK_HISTORY_JSON]
             prefs.clear()
             prefs[Keys.CAR_PHONE] = currentPhone
@@ -120,6 +124,7 @@ class KeylessPreferencesRepository(private val context: Context) {
             prefs[Keys.BIOMETRIC_LOCK_ENABLED] = currentBiometric
             prefs[Keys.ONBOARDING_COMPLETED] = currentOnboarding
             prefs[Keys.ANTI_THEFT_ENABLED] = currentAntiTheft
+            prefs[Keys.PORTAL_URL] = currentPortalUrl
             if (currentTrackHistory != null) {
                 prefs[Keys.TRACK_HISTORY_JSON] = currentTrackHistory
             }

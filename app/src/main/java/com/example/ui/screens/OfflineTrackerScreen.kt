@@ -65,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,8 +82,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.OfflineIranGazetteer
 import com.example.model.GpsTrackPoint
 import com.example.model.KeylessSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.components.OfflineMapCanvas
 import com.example.ui.theme.AmberFlasher
 import com.example.ui.theme.CockpitCard
@@ -122,6 +126,15 @@ fun OfflineTrackerScreen(
     var manualSmsInput by remember { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
+    val gazetteerPlaces by produceState(initialValue = OfflineIranGazetteer.fallbackCapitals, context) {
+        value = withContext(Dispatchers.IO) { OfflineIranGazetteer.load(context) }
+    }
+    val selectedLocationLabel = remember(selectedPoint?.id, gazetteerPlaces) {
+        selectedPoint?.let { pt ->
+            OfflineIranGazetteer.findNearestPlace(pt.latitude, pt.longitude, gazetteerPlaces)
+                ?.formatPersianLocation()
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -235,6 +248,7 @@ fun OfflineTrackerScreen(
                         if (selectedPoint != null) {
                             SelectedLocationCard(
                                 point = selectedPoint,
+                                nearestLocationLabel = selectedLocationLabel,
                                 onCopy = {
                                     val coordText = String.format(
                                         Locale.US,
@@ -295,6 +309,7 @@ fun OfflineTrackerScreen(
                     if (selectedPoint != null) {
                         SelectedLocationCard(
                             point = selectedPoint,
+                            nearestLocationLabel = selectedLocationLabel,
                             onCopy = {
                                 val coordText = String.format(
                                     Locale.US,
@@ -651,6 +666,7 @@ private fun TrackerActionBar(
 @Composable
 private fun SelectedLocationCard(
     point: GpsTrackPoint,
+    nearestLocationLabel: String?,
     onCopy: () -> Unit,
     onOpenExternalMap: () -> Unit
 ) {
@@ -692,6 +708,16 @@ private fun SelectedLocationCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            if (!nearestLocationLabel.isNullOrBlank()) {
+                Text(
+                    text = "موقعیت تقریبی: $nearestLocationLabel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ElectricCyan,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

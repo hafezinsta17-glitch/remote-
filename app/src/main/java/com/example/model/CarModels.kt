@@ -27,6 +27,7 @@ data class KeylessSettings(
     val biometricLockEnabled: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val antiTheftEnabled: Boolean = false,
+    val portalUrl: String = "",
     val unlockCommand: String = "UNLOCK",
     val lockCommand: String = "LOCK",
     val engineStartCommand: String = "START",
@@ -64,6 +65,31 @@ data class KeylessSettings(
 
     fun resolveAntiTheftPayload(enable: Boolean): String =
         resolveCustomPayload(if (enable) antiTheftEnableCommand else antiTheftDisableCommand)
+
+    fun normalizedPortalUrl(): String {
+        val trimmed = portalUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return trimmed
+        }
+        if (lower.contains("://")) return ""
+        val colonIdx = lower.indexOf(':')
+        val slashIdx = lower.indexOf('/')
+        if (colonIdx >= 0 && (slashIdx < 0 || colonIdx < slashIdx)) {
+            val afterColon = lower.substring(colonIdx + 1)
+            if (!Regex("^\\d{1,5}(/.*)?$").matches(afterColon)) {
+                return ""
+            }
+        }
+        return if (lower.startsWith("localhost") ||
+            Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?(/.*)?$").matches(lower)
+        ) {
+            "http://$trimmed"
+        } else {
+            "https://$trimmed"
+        }
+    }
 }
 
 data class CarVisualState(

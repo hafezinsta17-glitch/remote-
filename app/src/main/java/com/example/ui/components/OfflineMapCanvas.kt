@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,26 +18,39 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,22 +66,34 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.OfflineIranGazetteer
+import com.example.data.OfflineIranRoads
+import com.example.data.OfflinePlace
+import com.example.data.PlaceTier
 import com.example.model.GpsTrackPoint
 import com.example.ui.theme.AmberFlasher
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitObsidian
 import com.example.ui.theme.CockpitOutline
+import com.example.ui.theme.CockpitSurface
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldEngine
 import com.example.ui.theme.IceWhite
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -76,83 +102,6 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.tan
 
-private data class OfflineCity(
-    val nameFa: String,
-    val lat: Double,
-    val lon: Double,
-    val isMajor: Boolean = false
-)
-
-private val IranBorderOutline: List<Pair<Double, Double>> = listOf(
-    39.78 to 44.62, 39.42 to 45.40, 38.90 to 46.50, 39.45 to 47.90,
-    38.45 to 48.88, 37.45 to 49.45, 36.88 to 50.65, 36.68 to 52.35,
-    36.88 to 53.98, 37.35 to 54.02, 37.98 to 55.90, 37.75 to 57.30,
-    36.70 to 59.50, 36.15 to 61.15, 35.15 to 61.12, 34.05 to 60.52,
-    32.60 to 60.85, 31.10 to 61.85, 29.85 to 60.85, 27.30 to 62.75,
-    25.12 to 61.48, 25.30 to 59.50, 25.80 to 57.35, 26.65 to 57.05,
-    27.18 to 56.28, 26.55 to 54.85, 27.25 to 52.70, 27.85 to 51.90,
-    28.98 to 50.83, 30.08 to 50.10, 30.00 to 48.55, 30.95 to 47.95,
-    32.45 to 47.35, 33.85 to 45.45, 34.80 to 45.75, 35.95 to 45.95,
-    37.15 to 44.80, 38.55 to 44.30, 39.78 to 44.62
-)
-
-private val CaspianCoastline: List<Pair<Double, Double>> = listOf(
-    38.45 to 48.88, 37.45 to 49.45, 36.88 to 50.65, 36.68 to 52.35,
-    36.88 to 53.98, 37.40 to 53.90, 38.90 to 53.50, 40.00 to 52.95,
-    40.50 to 50.10, 39.60 to 49.40, 38.45 to 48.88
-)
-
-private val PersianGulfCoast: List<Pair<Double, Double>> = listOf(
-    30.00 to 48.55, 30.08 to 50.10, 28.98 to 50.83, 27.85 to 51.90,
-    27.25 to 52.70, 26.55 to 54.85, 27.18 to 56.28, 26.65 to 57.05,
-    25.80 to 57.35, 25.30 to 59.50, 25.12 to 61.48, 24.40 to 61.48,
-    24.40 to 56.40, 25.25 to 55.20, 24.45 to 53.50, 25.30 to 51.40,
-    26.35 to 50.15, 28.90 to 48.35, 30.00 to 48.55
-)
-
-private val MajorHighways: List<List<Pair<Double, Double>>> = listOf(
-    // Tehran -> Tabriz
-    listOf(35.69 to 51.39, 35.84 to 50.99, 36.27 to 50.00, 36.67 to 48.48, 38.08 to 46.29),
-    // Tehran -> Mashhad
-    listOf(35.69 to 51.39, 35.57 to 53.39, 36.42 to 54.98, 36.21 to 57.68, 36.29 to 59.60),
-    // Tehran -> Isfahan -> Shiraz
-    listOf(35.69 to 51.39, 34.64 to 50.88, 33.98 to 51.44, 32.65 to 51.67, 29.59 to 52.58),
-    // Tehran -> Rasht
-    listOf(35.69 to 51.39, 36.27 to 50.00, 37.28 to 49.58),
-    // Tehran -> Sari
-    listOf(35.69 to 51.39, 36.46 to 52.35, 36.56 to 53.06),
-    // Qom -> Arak -> Ahvaz
-    listOf(34.64 to 50.88, 34.09 to 49.69, 33.49 to 48.35, 31.32 to 48.67),
-    // Isfahan -> Yazd -> Kerman -> Bandar Abbas
-    listOf(32.65 to 51.67, 31.90 to 54.37, 30.28 to 57.08, 27.18 to 56.28),
-    // Qazvin -> Hamedan -> Kermanshah
-    listOf(36.27 to 50.00, 34.80 to 48.51, 34.31 to 47.06)
-)
-
-private val OfflineIranCities: List<OfflineCity> = listOf(
-    OfflineCity("تهران", 35.6892, 51.3890, isMajor = true),
-    OfflineCity("کرج", 35.8400, 50.9391),
-    OfflineCity("اصفهان", 32.6539, 51.6660, isMajor = true),
-    OfflineCity("شیراز", 29.5926, 52.5836, isMajor = true),
-    OfflineCity("مشهد", 36.2972, 59.6067, isMajor = true),
-    OfflineCity("تبریز", 38.0962, 46.2738, isMajor = true),
-    OfflineCity("اهواز", 31.3183, 48.6706, isMajor = true),
-    OfflineCity("قم", 34.6416, 50.8746),
-    OfflineCity("رشت", 37.2808, 49.5832),
-    OfflineCity("ساری", 36.5633, 53.0601),
-    OfflineCity("کرمان", 30.2839, 57.0834),
-    OfflineCity("یزد", 31.8974, 54.3569),
-    OfflineCity("بندرعباس", 27.1832, 56.2666),
-    OfflineCity("همدان", 34.7989, 48.5150),
-    OfflineCity("ارومیه", 37.5527, 45.0761),
-    OfflineCity("زنجان", 36.6736, 48.4787),
-    OfflineCity("قزوین", 36.2688, 50.0041),
-    OfflineCity("سمنان", 35.5769, 53.3920),
-    OfflineCity("اراک", 34.0954, 49.7013),
-    OfflineCity("سنندج", 35.3219, 46.9862),
-    OfflineCity("کرمانشاه", 34.3142, 47.0650)
-)
-
 @Composable
 fun OfflineMapCanvas(
     points: List<GpsTrackPoint>,
@@ -160,19 +109,37 @@ fun OfflineMapCanvas(
     onSelectPoint: (GpsTrackPoint) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Default center on Iran (Tehran region) when no point has arrived yet
+    val context = LocalContext.current
+    val places by produceState(initialValue = OfflineIranGazetteer.fallbackCapitals, context) {
+        value = withContext(Dispatchers.IO) { OfflineIranGazetteer.load(context) }
+    }
+    val downloadedRoads by produceState(initialValue = emptyList(), context) {
+        value = withContext(Dispatchers.IO) { OfflineIranRoads.load(context) }
+    }
+
     val targetLat = selectedPoint?.latitude ?: 35.6892
     val targetLon = selectedPoint?.longitude ?: 51.3890
 
     var centerLat by remember { mutableDoubleStateOf(targetLat) }
     var centerLon by remember { mutableDoubleStateOf(targetLon) }
-    var zoomLevel by remember { mutableFloatStateOf(if (selectedPoint != null) 13.5f else 5.3f) }
+    var zoomLevel by remember { mutableFloatStateOf(if (selectedPoint != null) 18.2f else 5.3f) }
+    var showSearchDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedPoint?.id) {
         if (selectedPoint != null) {
             centerLat = selectedPoint.latitude
             centerLon = selectedPoint.longitude
-            if (zoomLevel < 10f) zoomLevel = 13.5f
+            if (zoomLevel < 16.5f) zoomLevel = 18.2f
+        }
+    }
+
+    val nearestAnchor = remember(selectedPoint?.id, centerLat, centerLon, zoomLevel, places) {
+        val queryLat = selectedPoint?.latitude ?: centerLat
+        val queryLon = selectedPoint?.longitude ?: centerLon
+        if (selectedPoint != null || zoomLevel >= 6.4f) {
+            OfflineIranGazetteer.findNearestPlace(queryLat, queryLon, places)
+        } else {
+            null
         }
     }
 
@@ -187,12 +154,39 @@ fun OfflineMapCanvas(
         label = "pin_pulse"
     )
 
-    val labelPaint = remember {
+    val provincePaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.parseColor("#F1F5F9")
+            textSize = 27f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val countyPaint = remember {
         Paint().apply {
             isAntiAlias = true
             color = android.graphics.Color.parseColor("#CBD5E1")
-            textSize = 26f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 23f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val districtPaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.parseColor("#FDE68A")
+            textSize = 20f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val villagePaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.parseColor("#6EE7B7")
+            textSize = 19f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
     }
@@ -200,7 +194,7 @@ fun OfflineMapCanvas(
         Paint().apply {
             isAntiAlias = true
             color = android.graphics.Color.parseColor("#64748B")
-            textSize = 22f
+            textSize = 21f
             typeface = Typeface.MONOSPACE
             textAlign = Paint.Align.LEFT
         }
@@ -215,7 +209,7 @@ fun OfflineMapCanvas(
                 contentDescription = if (selectedPoint != null) {
                     "نقشه آفلاین با موقعیت خودرو در عرض ${selectedPoint.latitude} و طول ${selectedPoint.longitude}"
                 } else {
-                    "نقشه آفلاین ایران"
+                    "نقشه آفلاین ایران با پوشش شهرها، روستاها و نقشه هندسی خانه‌ها"
                 }
             }
             .testTag("offline_map_canvas")
@@ -226,7 +220,7 @@ fun OfflineMapCanvas(
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         val newZoom = (zoomLevel + (ln(zoom.toDouble()) / ln(2.0)).toFloat())
-                            .coerceIn(4.2f, 17.5f)
+                            .coerceIn(4.2f, 20.5f)
                         zoomLevel = newZoom
 
                         val worldPx = 256.0 * 2.0.pow(zoomLevel.toDouble())
@@ -253,7 +247,7 @@ fun OfflineMapCanvas(
                 return Offset((cx + dx).toFloat(), (cy + dy).toFloat())
             }
 
-            // 1. Subtle deep-space cartographic gradient background
+            // 1. Deep-space cartographic backdrop
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(Color(0xFF0D1729), Color(0xFF060A12)),
@@ -266,11 +260,12 @@ fun OfflineMapCanvas(
             val gridStepDeg = when {
                 zoomLevel < 5.5f -> 5.0
                 zoomLevel < 7.2f -> 2.0
-                zoomLevel < 9.0f -> 0.5
-                zoomLevel < 11.2f -> 0.1
-                zoomLevel < 13.5f -> 0.02
-                zoomLevel < 15.5f -> 0.005
-                else -> 0.001
+                zoomLevel < 8.8f -> 0.5
+                zoomLevel < 10.8f -> 0.1
+                zoomLevel < 13.0f -> 0.02
+                zoomLevel < 15.2f -> 0.005
+                zoomLevel < 17.5f -> 0.001
+                else -> 0.00025
             }
 
             val halfLonSpan = ((w / 2.0) / worldPx) * 360.0
@@ -287,16 +282,16 @@ fun OfflineMapCanvas(
             while (lonLine <= maxLon && guard < 40) {
                 val px = project(centerLat, lonLine).x
                 if (px in -10f..(w + 10f)) {
-                    drawLine(
-                        color = Color(0xFF1A2842),
-                        start = Offset(px, 0f),
-                        end = Offset(px, h),
-                        strokeWidth = 1f
-                    )
-                    if (px in 32f..(w - 70f)) {
-                        val fmt = if (gridStepDeg >= 1.0) "%.0f°E" else if (gridStepDeg >= 0.05) "%.2f°" else "%.3f°"
+                    drawLine(Color(0xFF1A2842), Offset(px, 0f), Offset(px, h), strokeWidth = 1f)
+                    if (px in 32f..(w - 75f)) {
+                        val fmt = when {
+                            gridStepDeg >= 1.0 -> "%.0f°E"
+                            gridStepDeg >= 0.05 -> "%.2f°"
+                            gridStepDeg >= 0.001 -> "%.3f°"
+                            else -> "%.4f°"
+                        }
                         drawContext.canvas.nativeCanvas.drawText(
-                            String.format(java.util.Locale.US, fmt, lonLine),
+                            String.format(Locale.US, fmt, lonLine),
                             px + 4f,
                             h - 14f,
                             gridPaint
@@ -312,16 +307,16 @@ fun OfflineMapCanvas(
             while (latLine <= maxLat && guard < 40) {
                 val py = project(latLine, centerLon).y
                 if (py in -10f..(h + 10f)) {
-                    drawLine(
-                        color = Color(0xFF1A2842),
-                        start = Offset(0f, py),
-                        end = Offset(w, py),
-                        strokeWidth = 1f
-                    )
-                    if (py in 30f..(h - 40f)) {
-                        val fmt = if (gridStepDeg >= 1.0) "%.0f°N" else if (gridStepDeg >= 0.05) "%.2f°" else "%.3f°"
+                    drawLine(Color(0xFF1A2842), Offset(0f, py), Offset(w, py), strokeWidth = 1f)
+                    if (py in 32f..(h - 42f)) {
+                        val fmt = when {
+                            gridStepDeg >= 1.0 -> "%.0f°N"
+                            gridStepDeg >= 0.05 -> "%.2f°"
+                            gridStepDeg >= 0.001 -> "%.3f°"
+                            else -> "%.4f°"
+                        }
                         drawContext.canvas.nativeCanvas.drawText(
-                            String.format(java.util.Locale.US, fmt, latLine),
+                            String.format(Locale.US, fmt, latLine),
                             10f,
                             py - 6f,
                             gridPaint
@@ -332,54 +327,147 @@ fun OfflineMapCanvas(
                 guard++
             }
 
-            // 3. Offline Water Bodies (Caspian Sea & Persian Gulf)
-            drawGeoPolygon(CaspianCoastline, ::project, Color(0xFF0A223D), Color(0xFF1A4670))
-            drawGeoPolygon(PersianGulfCoast, ::project, Color(0xFF0A223D), Color(0xFF1A4670))
+            // 3. Offline Seas & Lakes
+            drawGeoPolygon(IranCartographyVectors.CaspianCoastline, ::project, Color(0xFF0A223D), Color(0xFF1A4670))
+            drawGeoPolygon(IranCartographyVectors.PersianGulfCoast, ::project, Color(0xFF0A223D), Color(0xFF1A4670))
 
-            // 4. Iran National Border & Terrain Fill
+            // 4. National Border & Landmass
             drawGeoPolygon(
-                coords = IranBorderOutline,
+                coords = IranCartographyVectors.IranBorderOutline,
                 project = ::project,
                 fillColor = Color(0xFF121D30).copy(alpha = 0.72f),
-                strokeColor = ElectricCyan.copy(alpha = 0.38f),
+                strokeColor = ElectricCyan.copy(alpha = 0.40f),
                 strokeWidth = 2.2f
             )
+            drawGeoPolygon(IranCartographyVectors.LakeUrmiaPolygon, ::project, Color(0xFF0B2746), Color(0xFF215A8E), 1.3f)
+            drawGeoPolygon(IranCartographyVectors.QeshmIslandPolygon, ::project, Color(0xFF16243B), ElectricCyan.copy(alpha = 0.3f), 1.2f)
 
-            // 5. Major Highway Corridors
-            MajorHighways.forEach { route ->
-                val path = Path()
-                route.forEachIndexed { idx, (lat, lon) ->
-                    val pt = project(lat, lon)
-                    if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
-                }
-                drawPath(
-                    path = path,
-                    color = AmberFlasher.copy(alpha = 0.28f),
-                    style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
+            // 5. National Highways, Downloaded Iran Roads & Rural Corridors (always visible)
+            val viewMinLat = centerLat - halfLatSpan * 1.25
+            val viewMaxLat = centerLat + halfLatSpan * 1.25
+            val viewMinLon = centerLon - halfLonSpan * 1.25
+            val viewMaxLon = centerLon + halfLonSpan * 1.25
+
+            val primaryRoadWidth = (2.6f + (zoomLevel - 5.0f) * 0.30f).coerceIn(2.6f, 7.0f)
+            val regionalRoadWidth = (1.6f + (zoomLevel - 5.0f) * 0.22f).coerceIn(1.6f, 5.0f)
+
+            val maxRoadTier = when {
+                zoomLevel < 6.0f -> 1
+                zoomLevel < 7.2f -> 2
+                else -> 3
             }
-
-            // 6. Offline City Markers & Persian Labels
-            OfflineIranCities.forEach { city ->
-                if (city.isMajor || zoomLevel >= 5.2f) {
-                    val pt = project(city.lat, city.lon)
-                    if (pt.x in -40f..(w + 40f) && pt.y in -40f..(h + 40f)) {
-                        drawCircle(
-                            color = Color(0xFF94A3B8),
-                            radius = if (city.isMajor) 4.5f else 3.2f,
-                            center = pt
-                        )
-                        drawContext.canvas.nativeCanvas.drawText(
-                            city.nameFa,
-                            pt.x,
-                            pt.y - 10f,
-                            labelPaint
-                        )
+            val visibleRoads = OfflineIranRoads.visibleRoads(
+                roads = downloadedRoads,
+                minLat = viewMinLat,
+                maxLat = viewMaxLat,
+                minLon = viewMinLon,
+                maxLon = viewMaxLon,
+                maxTier = maxRoadTier
+            )
+            visibleRoads.forEach { seg ->
+                when (seg.tier) {
+                    1 -> {
+                        drawRoadPolyline(seg.points, ::project, AmberFlasher.copy(alpha = 0.16f), primaryRoadWidth + 2.2f)
+                        drawRoadPolyline(seg.points, ::project, AmberFlasher.copy(alpha = 0.45f), primaryRoadWidth)
+                    }
+                    2 -> {
+                        drawRoadPolyline(seg.points, ::project, ElectricCyan.copy(alpha = 0.32f), regionalRoadWidth)
+                    }
+                    else -> {
+                        drawRoadPolyline(seg.points, ::project, Color(0xFF64748B).copy(alpha = 0.34f), regionalRoadWidth * 0.8f)
                     }
                 }
             }
 
-            // 7. Tracked Route Polyline & Waypoints (chronological)
+            IranCartographyVectors.RegionalRoads.forEach { route ->
+                drawRoadPolyline(route, ::project, ElectricCyan.copy(alpha = 0.24f), regionalRoadWidth)
+            }
+            IranCartographyVectors.PrimaryHighways.forEach { route ->
+                drawRoadPolyline(route, ::project, AmberFlasher.copy(alpha = 0.38f), primaryRoadWidth)
+            }
+
+            // 6. Multi-Tier Offline Gazetteer (Cities, Districts & Downloaded Villages / روستاها)
+            val maxTierLevel = when {
+                zoomLevel < 6.0f -> 1
+                zoomLevel < 7.8f -> 2
+                zoomLevel < 9.6f -> 3
+                else -> 4
+            }
+
+            val visibleCandidates = OfflineIranGazetteer.visiblePlaces(
+                places = places,
+                minLat = viewMinLat,
+                maxLat = viewMaxLat,
+                minLon = viewMinLon,
+                maxLon = viewMaxLon,
+                maxTierLevel = maxTierLevel
+            ).sortedBy { it.tier.level }
+
+            OfflineStreetHudRenderer.drawLocalRoadNetwork(
+                drawScope = this,
+                centerLat = centerLat,
+                centerLon = centerLon,
+                zoomLevel = zoomLevel,
+                worldPx = worldPx,
+                places = visibleCandidates,
+                project = ::project
+            )
+
+            // 5b. Geometric Village Maps (نقشه هندسی روستاها) & HUD Streets, Alleys & Houses
+            OfflineStreetHudRenderer.drawVillageHudMaps(
+                drawScope = this,
+                zoomLevel = zoomLevel,
+                worldPx = worldPx,
+                visiblePlaces = visibleCandidates,
+                project = ::project
+            )
+
+            OfflineStreetHudRenderer.drawHudStreetsAlleysAndHouses(
+                drawScope = this,
+                centerLat = centerLat,
+                centerLon = centerLon,
+                zoomLevel = zoomLevel,
+                worldPx = worldPx,
+                hasActivePoint = selectedPoint != null,
+                activeLat = selectedPoint?.latitude ?: centerLat,
+                activeLon = selectedPoint?.longitude ?: centerLon
+            )
+
+            val placedLabelRects = ArrayList<RectF>(48)
+            visibleCandidates.forEach { place ->
+                val pt = project(place.lat, place.lon)
+                if (pt.x !in -20f..(w + 20f) || pt.y !in -20f..(h + 20f)) return@forEach
+
+                val (dotColor, dotRadius, paint) = when (place.tier) {
+                    PlaceTier.PROVINCE_CAPITAL -> Triple(ElectricCyan, 5.2f, provincePaint)
+                    PlaceTier.COUNTY_CENTER -> Triple(Color(0xFFCBD5E1), 3.6f, countyPaint)
+                    PlaceTier.DISTRICT_CENTER -> Triple(AmberFlasher.copy(alpha = 0.90f), 2.8f, districtPaint)
+                    PlaceTier.VILLAGE -> Triple(EmeraldEngine.copy(alpha = 0.92f), 2.6f, villagePaint)
+                }
+
+                drawCircle(color = dotColor, radius = dotRadius, center = pt)
+                if (place.tier == PlaceTier.PROVINCE_CAPITAL) {
+                    drawCircle(color = CockpitObsidian, radius = 2.0f, center = pt)
+                }
+
+                val textWidth = paint.measureText(place.nameFa)
+                val halfW = textWidth / 2f + 8f
+                val topY = pt.y - 10f - paint.textSize
+                val bottomY = pt.y - 4f
+                val candidateRect = RectF(pt.x - halfW, topY, pt.x + halfW, bottomY)
+
+                val avoidsTopHud = candidateRect.top > 54f || (candidateRect.right < w * 0.72f && candidateRect.top > 48f)
+                val avoidsRightControls = candidateRect.right < w - 68f || candidateRect.top > 180f
+                if (avoidsTopHud && avoidsRightControls) {
+                    val collides = placedLabelRects.any { RectF.intersects(it, candidateRect) }
+                    if (!collides) {
+                        placedLabelRects.add(candidateRect)
+                        drawContext.canvas.nativeCanvas.drawText(place.nameFa, pt.x, pt.y - 10f, paint)
+                    }
+                }
+            }
+
+            // 7. Tracked Route Polyline & Waypoints
             val orderedPoints = points.sortedBy { it.timestampMillis }
             if (orderedPoints.size >= 2) {
                 val trailPath = Path()
@@ -401,54 +489,34 @@ fun OfflineMapCanvas(
 
             orderedPoints.forEach { p ->
                 val pt = project(p.latitude, p.longitude)
-                val isSelected = selectedPoint?.id == p.id
-                if (!isSelected) {
-                    drawCircle(
-                        color = ElectricCyan.copy(alpha = 0.75f),
-                        radius = 7f,
-                        center = pt
-                    )
-                    drawCircle(
-                        color = CockpitObsidian,
-                        radius = 3f,
-                        center = pt
-                    )
+                if (selectedPoint?.id != p.id) {
+                    drawCircle(color = ElectricCyan.copy(alpha = 0.75f), radius = 7f, center = pt)
+                    drawCircle(color = CockpitObsidian, radius = 3f, center = pt)
                 }
             }
 
-            // 8. Active Vehicle Pulsing Pin
+            // 8. Active Vehicle Pulsing Pin & HUD Radar Overlay
             if (selectedPoint != null) {
                 val pin = project(selectedPoint.latitude, selectedPoint.longitude)
+                OfflineStreetHudRenderer.drawHudVehicleRadarOverlay(
+                    drawScope = this,
+                    pin = pin,
+                    zoomLevel = zoomLevel,
+                    worldPx = worldPx,
+                    lat = selectedPoint.latitude
+                )
                 val pulseRadius = 18f * pinPulse
                 val pulseAlpha = (1.6f - pinPulse).coerceIn(0f, 0.7f)
 
-                drawCircle(
-                    color = EmeraldEngine.copy(alpha = pulseAlpha * 0.45f),
-                    radius = pulseRadius * 1.4f,
-                    center = pin
-                )
-                drawCircle(
-                    color = EmeraldEngine.copy(alpha = pulseAlpha),
-                    radius = pulseRadius,
-                    center = pin,
-                    style = Stroke(width = 2.5f)
-                )
-                drawCircle(
-                    color = EmeraldEngine,
-                    radius = 11f,
-                    center = pin
-                )
-                drawCircle(
-                    color = IceWhite,
-                    radius = 4.5f,
-                    center = pin
-                )
+                drawCircle(color = EmeraldEngine.copy(alpha = pulseAlpha * 0.45f), radius = pulseRadius * 1.4f, center = pin)
+                drawCircle(color = EmeraldEngine.copy(alpha = pulseAlpha), radius = pulseRadius, center = pin, style = Stroke(width = 2.5f))
+                drawCircle(color = EmeraldEngine, radius = 11f, center = pin)
+                drawCircle(color = IceWhite, radius = 4.5f, center = pin)
             }
 
-            // 9. Scale Bar (bottom-right)
+            // 9. Adaptive Metric Scale Bar
             val metersPerPx = (156543.03392 * cos(Math.toRadians(centerLat))) / 2.0.pow(zoomLevel.toDouble())
-            val targetMeters = metersPerPx * (w * 0.22)
-            val niceMeters = niceScaleMeters(targetMeters)
+            val niceMeters = niceScaleMeters(metersPerPx * (w * 0.22))
             val barWidthPx = (niceMeters / metersPerPx).toFloat().coerceIn(40f, w * 0.4f)
             val barStartX = w - 24f - barWidthPx
             val barEndX = w - 24f
@@ -467,47 +535,117 @@ fun OfflineMapCanvas(
                 scaleLabel,
                 (barStartX + barEndX) / 2f,
                 barY - 12f,
-                labelPaint.apply { textSize = 22f }
+                countyPaint.apply { textSize = 21f }
             )
-            labelPaint.textSize = 26f
+            countyPaint.textSize = 23f
         }
 
-        // Top-right badge: Offline mode indicator
+        // Top-Start HUD: Offline Status + Nearest District / County Reverse-Geocoded Label
         Surface(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp),
-            color = CockpitCard.copy(alpha = 0.88f),
-            shape = RoundedCornerShape(10.dp),
+            color = CockpitCard.copy(alpha = 0.90f),
+            shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, CockpitOutline)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = "نقشه آفلاین",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = EmeraldEngine
-                )
-                if (selectedPoint != null) {
+                val hudStatusLabel = when {
+                    zoomLevel >= 14.6f -> "حالت HUD • روستا، کوچه و خانه‌ها"
+                    zoomLevel >= 12.6f -> "حالت HUD • شبکه جاده و روستا"
+                    zoomLevel >= 9.6f -> "نقشه آفلاین • شهرها و روستاها"
+                    else -> "نقشه آفلاین ایران"
+                }
+                val hudStatusColor = when {
+                    zoomLevel >= 14.6f -> ElectricCyan
+                    zoomLevel >= 9.6f -> AmberFlasher
+                    else -> EmeraldEngine
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = String.format(
-                            java.util.Locale.US,
-                            "%.5f, %.5f",
-                            selectedPoint.latitude,
-                            selectedPoint.longitude
-                        ),
+                        text = hudStatusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = hudStatusColor
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1fx", zoomLevel),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
-                        color = IceWhite
+                        color = EmeraldEngine
+                    )
+                    if (selectedPoint != null) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%.4f, %.4f",
+                                selectedPoint.latitude,
+                                selectedPoint.longitude
+                            ),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = IceWhite
+                        )
+                    }
+                }
+                if (nearestAnchor != null) {
+                    Text(
+                        text = nearestAnchor.formatPersianLocation(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        // Zoom & Re-center Controls
+        // Bottom-Start Quick HUD Max Zoom Pill (only for jumping straight into HUD house/village mode)
+        if (zoomLevel < 16.5f) {
+            Surface(
+                onClick = {
+                    if (selectedPoint != null) {
+                        centerLat = selectedPoint.latitude
+                        centerLon = selectedPoint.longitude
+                    }
+                    zoomLevel = 19.2f
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 26.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("map_zoom_hud_pill"),
+                shape = RoundedCornerShape(50),
+                color = CockpitCard.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CenterFocusStrong,
+                        contentDescription = "حداکثر زوم HUD کوچه و خانه",
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "حداکثر زوم HUD",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan
+                    )
+                }
+            }
+        }
+
+        // Search, Max HUD Zoom, Zoom & Re-center Controls
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -515,15 +653,35 @@ fun OfflineMapCanvas(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             MapControlButton(
+                icon = Icons.Filled.Search,
+                contentDescription = "جستجوی آفلاین شهر و روستا",
+                onClick = { showSearchDialog = true },
+                testTag = "map_search_button",
+                tint = AmberFlasher
+            )
+            MapControlButton(
+                icon = Icons.Filled.CenterFocusStrong,
+                contentDescription = "حداکثر زوم و نمای HUD خانه و کوچه",
+                onClick = {
+                    if (selectedPoint != null) {
+                        centerLat = selectedPoint.latitude
+                        centerLon = selectedPoint.longitude
+                    }
+                    zoomLevel = 19.5f
+                },
+                testTag = "map_max_zoom",
+                tint = EmeraldEngine
+            )
+            MapControlButton(
                 icon = Icons.Filled.Add,
                 contentDescription = "بزرگ‌نمایی نقشه",
-                onClick = { zoomLevel = (zoomLevel + 1.1f).coerceAtMost(17.5f) },
+                onClick = { zoomLevel = (zoomLevel + 1.4f).coerceAtMost(20.5f) },
                 testTag = "map_zoom_in"
             )
             MapControlButton(
                 icon = Icons.Filled.Remove,
                 contentDescription = "کوچک‌نمایی نقشه",
-                onClick = { zoomLevel = (zoomLevel - 1.1f).coerceAtLeast(4.2f) },
+                onClick = { zoomLevel = (zoomLevel - 1.4f).coerceAtLeast(4.2f) },
                 testTag = "map_zoom_out"
             )
             MapControlButton(
@@ -533,25 +691,165 @@ fun OfflineMapCanvas(
                     if (selectedPoint != null) {
                         centerLat = selectedPoint.latitude
                         centerLon = selectedPoint.longitude
-                        if (zoomLevel < 11f) zoomLevel = 13.5f
+                        if (zoomLevel < 16.5f) zoomLevel = 18.2f
                     } else {
                         centerLat = 32.5
                         centerLon = 53.5
-                        zoomLevel = 5.0f
+                        zoomLevel = 5.3f
                     }
                 },
                 testTag = "map_recenter"
             )
         }
     }
+
+    if (showSearchDialog) {
+        OfflinePlaceSearchDialog(
+            places = places,
+            onDismiss = { showSearchDialog = false },
+            onPlaceSelected = { place ->
+                centerLat = place.lat
+                centerLon = place.lon
+                zoomLevel = when (place.tier) {
+                    PlaceTier.PROVINCE_CAPITAL -> 10.5f
+                    PlaceTier.COUNTY_CENTER -> 12.8f
+                    PlaceTier.DISTRICT_CENTER -> 15.6f
+                    PlaceTier.VILLAGE -> 16.4f
+                }
+                showSearchDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun OfflinePlaceSearchDialog(
+    places: List<OfflinePlace>,
+    onDismiss: () -> Unit,
+    onPlaceSelected: (OfflinePlace) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val results = remember(query, places) {
+        OfflineIranGazetteer.searchPlaces(query, places, limit = 30)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CockpitSurface,
+        titleContentColor = MaterialTheme.colorScheme.onBackground,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text("جستجوی آفلاین شهرها و روستاها")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("map_search_input"),
+                    singleLine = true,
+                    placeholder = {
+                        Text("نام شهر، بخش یا روستا (مثلاً ماسوله، ابیانه، کندوان)")
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ElectricCyan,
+                        unfocusedBorderColor = CockpitOutline,
+                        focusedContainerColor = CockpitObsidian,
+                        unfocusedContainerColor = CockpitObsidian
+                    )
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (results.isEmpty()) {
+                        item {
+                            Text(
+                                text = "شهر یا روستایی با این نام در پایگاه آفلاین یافت نشد.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        items(results) { place ->
+                            val badgeColor = when (place.tier) {
+                                PlaceTier.PROVINCE_CAPITAL -> ElectricCyan
+                                PlaceTier.COUNTY_CENTER -> EmeraldEngine
+                                PlaceTier.DISTRICT_CENTER -> AmberFlasher
+                                PlaceTier.VILLAGE -> Color(0xFF6EE7B7)
+                            }
+                            Surface(
+                                onClick = { onPlaceSelected(place) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = CockpitCard,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = place.nameFa,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = place.regionFa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        color = badgeColor.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = place.tier.labelFa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("بستن", color = ElectricCyan)
+            }
+        }
+    )
 }
 
 @Composable
 private fun MapControlButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    tint: Color = ElectricCyan
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -568,11 +866,30 @@ private fun MapControlButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = ElectricCyan,
+                tint = tint,
                 modifier = Modifier.size(20.dp)
             )
         }
     }
+}
+
+private fun DrawScope.drawRoadPolyline(
+    coords: List<Pair<Double, Double>>,
+    project: (Double, Double) -> Offset,
+    color: Color,
+    strokeWidth: Float
+) {
+    if (coords.size < 2) return
+    val path = Path()
+    coords.forEachIndexed { idx, (lat, lon) ->
+        val pt = project(lat, lon)
+        if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+    }
+    drawPath(
+        path = path,
+        color = color,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    )
 }
 
 private fun DrawScope.drawGeoPolygon(
@@ -602,9 +919,9 @@ private fun latToNormY(lat: Double): Double {
 
 private fun niceScaleMeters(targetMeters: Double): Double {
     val candidates = doubleArrayOf(
-        50.0, 100.0, 200.0, 500.0,
+        5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
         1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0,
         100000.0, 200000.0, 500000.0, 1000000.0
     )
-    return candidates.minByOrNull { kotlin.math.abs(it - targetMeters) } ?: 1000.0
+    return candidates.minByOrNull { abs(it - targetMeters) } ?: 1000.0
 }

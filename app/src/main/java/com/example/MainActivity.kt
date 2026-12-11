@@ -39,6 +39,7 @@ import com.example.security.BiometricAuthHelper
 import com.example.ui.screens.BiometricLockScreen
 import com.example.ui.screens.OfflineTrackerScreen
 import com.example.ui.screens.OnboardingSetupScreen
+import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.RemoteScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CockpitCardElevated
@@ -53,6 +54,7 @@ import com.example.viewmodel.KeylessViewModel
 const val ROUTE_REMOTE = "remote"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_TRACKER = "tracker"
+const val ROUTE_PORTAL = "portal"
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -219,6 +221,11 @@ fun KeylessCarApp(
                         isSending = isSending,
                         onActionClick = { action -> viewModel.triggerAction(action) },
                         onCallClick = { viewModel.callCar() },
+                        onOpenPortal = {
+                            navController.navigate(ROUTE_PORTAL) {
+                                launchSingleTop = true
+                            }
+                        },
                         onOpenTracker = {
                             navController.navigate(ROUTE_TRACKER) {
                                 launchSingleTop = true
@@ -256,6 +263,17 @@ fun KeylessCarApp(
                         onParseManualSms = { text -> viewModel.parseManualSmsText(text) },
                         onClearHistory = { viewModel.clearTrackHistory() },
                         onCopyCoordinates = { coords -> viewModel.notifyCoordinatesCopied(coords) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(ROUTE_PORTAL) {
+                    PortalScreen(
+                        settings = settings,
+                        onOpenSettings = {
+                            navController.navigate(ROUTE_SETTINGS) {
+                                launchSingleTop = true
+                            }
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }
