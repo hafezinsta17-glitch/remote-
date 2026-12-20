@@ -37,6 +37,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.model.CarActionType
 import com.example.security.BiometricAuthHelper
 import com.example.ui.screens.BiometricLockScreen
+import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.OfflineTrackerScreen
 import com.example.ui.screens.OnboardingSetupScreen
 import com.example.ui.screens.PortalScreen
@@ -48,6 +49,9 @@ import com.example.ui.theme.CrimsonLock
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.IceWhite
 import com.example.ui.theme.KeylessCarTheme
+import com.example.model.ElmConnectionState
+import com.example.model.SsatParamId
+import com.example.viewmodel.DiagViewModel
 import com.example.viewmodel.KeylessUiEvent
 import com.example.viewmodel.KeylessViewModel
 
@@ -55,6 +59,7 @@ const val ROUTE_REMOTE = "remote"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_TRACKER = "tracker"
 const val ROUTE_PORTAL = "portal"
+const val ROUTE_DIAG = "diagnostics"
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,7 +77,8 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 fun KeylessCarApp(
-    viewModel: KeylessViewModel = viewModel()
+    viewModel: KeylessViewModel = viewModel(),
+    diagViewModel: DiagViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
@@ -88,6 +94,7 @@ fun KeylessCarApp(
     val isSyncingSms by viewModel.isSyncingSms.collectAsStateWithLifecycle()
     val smsLogs by viewModel.smsLogs.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
+    val diagState by diagViewModel.uiState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var lastSnackbarError by remember { mutableStateOf(false) }
@@ -219,8 +226,17 @@ fun KeylessCarApp(
                         smsLogs = smsLogs,
                         hasTrackPoint = trackPoints.isNotEmpty(),
                         isSending = isSending,
+                        speedReading = diagState.liveReadings[SsatParamId.VEHICLE_SPEED],
+                        rpmReading = diagState.liveReadings[SsatParamId.RPM],
+                        isDiagConnected = diagState.connectionState is ElmConnectionState.Connected,
+                        isDiagPolling = diagState.isPollingLive,
                         onActionClick = { action -> viewModel.triggerAction(action) },
                         onCallClick = { viewModel.callCar() },
+                        onOpenDiag = {
+                            navController.navigate(ROUTE_DIAG) {
+                                launchSingleTop = true
+                            }
+                        },
                         onOpenPortal = {
                             navController.navigate(ROUTE_PORTAL) {
                                 launchSingleTop = true
@@ -275,6 +291,12 @@ fun KeylessCarApp(
                             }
                         },
                         onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(ROUTE_DIAG) {
+                    DiagnosticsScreen(
+                        onBack = { navController.popBackStack() },
+                        diagViewModel = diagViewModel
                     )
                 }
             }

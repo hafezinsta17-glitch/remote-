@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -76,6 +77,8 @@ import com.example.model.CarVisualState
 import com.example.model.KeylessSettings
 import com.example.model.SmsDispatchStatus
 import com.example.model.SmsLogEntry
+import com.example.model.SsatParameterReading
+import com.example.ui.components.HomeSpeedRpmGauges
 import com.example.ui.components.ModernInteractiveCar
 import com.example.ui.components.RealisticKeyFob
 import com.example.ui.theme.AmberFlasher
@@ -96,8 +99,13 @@ fun RemoteScreen(
     smsLogs: List<SmsLogEntry>,
     hasTrackPoint: Boolean,
     isSending: Boolean,
+    speedReading: SsatParameterReading? = null,
+    rpmReading: SsatParameterReading? = null,
+    isDiagConnected: Boolean = false,
+    isDiagPolling: Boolean = false,
     onActionClick: (CarActionType) -> Unit,
     onCallClick: () -> Unit,
+    onOpenDiag: () -> Unit,
     onOpenPortal: () -> Unit,
     onOpenTracker: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -130,10 +138,14 @@ fun RemoteScreen(
                     ) {
                         TopCockpitHeader(
                             settings = settings,
-                            hasTrackPoint = hasTrackPoint,
-                            onOpenPortal = onOpenPortal,
-                            onOpenTracker = onOpenTracker,
                             onOpenSettings = onOpenSettings
+                        )
+                        QuickModulesBar(
+                            settings = settings,
+                            hasTrackPoint = hasTrackPoint,
+                            onOpenDiag = onOpenDiag,
+                            onOpenTracker = onOpenTracker,
+                            onOpenPortal = onOpenPortal
                         )
                         StatusChipBar(carState = carState, antiTheftEnabled = settings.antiTheftEnabled)
                         Box(
@@ -167,13 +179,21 @@ fun RemoteScreen(
                                 color = ElectricCyan
                             )
                         }
+                        HomeSpeedRpmGauges(
+                            speedReading = speedReading,
+                            rpmReading = rpmReading,
+                            isConnected = isDiagConnected,
+                            isPolling = isDiagPolling,
+                            onOpenDiag = onOpenDiag
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         RealisticKeyFob(
                             carState = carState,
                             isSending = isSending,
                             onActionClick = onActionClick,
                             onCallClick = onCallClick
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         LatestSmsLogCard(
                             latest = smsLogs.firstOrNull(),
                             onOpenHistory = { showLogsSheet = true }
@@ -189,13 +209,20 @@ fun RemoteScreen(
                 ) {
                     TopCockpitHeader(
                         settings = settings,
-                        hasTrackPoint = hasTrackPoint,
-                        onOpenPortal = onOpenPortal,
-                        onOpenTracker = onOpenTracker,
                         onOpenSettings = onOpenSettings
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    QuickModulesBar(
+                        settings = settings,
+                        hasTrackPoint = hasTrackPoint,
+                        onOpenDiag = onOpenDiag,
+                        onOpenTracker = onOpenTracker,
+                        onOpenPortal = onOpenPortal
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     StatusChipBar(carState = carState, antiTheftEnabled = settings.antiTheftEnabled)
 
@@ -214,7 +241,7 @@ fun RemoteScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         ModernInteractiveCar(
@@ -226,7 +253,18 @@ fun RemoteScreen(
 
                     ReactionBanner(carState = carState)
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    HomeSpeedRpmGauges(
+                        speedReading = speedReading,
+                        rpmReading = rpmReading,
+                        isConnected = isDiagConnected,
+                        isPolling = isDiagPolling,
+                        onOpenDiag = onOpenDiag,
+                        modifier = Modifier.widthIn(max = 460.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     RealisticKeyFob(
                         carState = carState,
@@ -236,7 +274,7 @@ fun RemoteScreen(
                         modifier = Modifier.widthIn(max = 460.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     LatestSmsLogCard(
                         latest = smsLogs.firstOrNull(),
@@ -290,12 +328,8 @@ fun RemoteScreen(
 @Composable
 private fun TopCockpitHeader(
     settings: KeylessSettings,
-    hasTrackPoint: Boolean,
-    onOpenPortal: () -> Unit,
-    onOpenTracker: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val portalConfigured = settings.normalizedPortalUrl().isNotEmpty()
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -364,62 +398,104 @@ private fun TopCockpitHeader(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconButton(
-                onClick = onOpenPortal,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CockpitCard)
-                    .border(
-                        1.dp,
-                        if (portalConfigured) ElectricCyan.copy(alpha = 0.55f) else CockpitOutline,
-                        RoundedCornerShape(14.dp)
-                    )
-                    .testTag("portal_nav_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Language,
-                    contentDescription = "پورتال خودرو",
-                    tint = if (portalConfigured) ElectricCyan else AmberFlasher
-                )
-            }
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CockpitCard)
+                .border(1.dp, CockpitOutline, RoundedCornerShape(14.dp))
+                .testTag("settings_nav_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = "تنظیمات دستورات پیامکی",
+                tint = MaterialTheme.colorScheme.onBackground
+            )
+        }
+    }
+}
 
-            IconButton(
-                onClick = onOpenTracker,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CockpitCard)
-                    .border(
-                        1.dp,
-                        if (hasTrackPoint) EmeraldEngine.copy(alpha = 0.55f) else CockpitOutline,
-                        RoundedCornerShape(14.dp)
-                    )
-                    .testTag("tracker_nav_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.MyLocation,
-                    contentDescription = "ردیاب آفلاین خودرو",
-                    tint = if (hasTrackPoint) EmeraldEngine else ElectricCyan
-                )
-            }
+@Composable
+private fun QuickModulesBar(
+    settings: KeylessSettings,
+    hasTrackPoint: Boolean,
+    onOpenDiag: () -> Unit,
+    onOpenTracker: () -> Unit,
+    onOpenPortal: () -> Unit
+) {
+    val portalConfigured = settings.normalizedPortalUrl().isNotEmpty()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        QuickModulePill(
+            label = "دیاگ SSAT",
+            icon = Icons.Filled.Speed,
+            accentColor = ElectricCyan,
+            onClick = onOpenDiag,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("diag_nav_button")
+        )
+        QuickModulePill(
+            label = "ردیاب آفلاین",
+            icon = Icons.Filled.MyLocation,
+            accentColor = if (hasTrackPoint) EmeraldEngine else ElectricCyan,
+            onClick = onOpenTracker,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("tracker_nav_button")
+        )
+        QuickModulePill(
+            label = "پورتال",
+            icon = Icons.Filled.Language,
+            accentColor = if (portalConfigured) ElectricCyan else AmberFlasher,
+            onClick = onOpenPortal,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("portal_nav_button")
+        )
+    }
+}
 
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CockpitCard)
-                    .border(1.dp, CockpitOutline, RoundedCornerShape(14.dp))
-                    .testTag("settings_nav_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "تنظیمات دستورات پیامکی",
-                    tint = MaterialTheme.colorScheme.onBackground
-                )
-            }
+@Composable
+private fun QuickModulePill(
+    label: String,
+    icon: ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.minimumInteractiveComponentSize(),
+        shape = RoundedCornerShape(14.dp),
+        color = CockpitCard,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

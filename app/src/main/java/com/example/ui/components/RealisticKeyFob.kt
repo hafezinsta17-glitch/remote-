@@ -101,20 +101,20 @@ fun RealisticKeyFob(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Metallic Keyring Loop / Chrome Crown
+        // Metallic Keyring Loop / Chrome Crown (compact)
         Box(
             modifier = Modifier
-                .width(58.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                .width(46.dp)
+                .height(8.dp)
+                .clip(RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp))
                 .background(chromeBezelBrush)
-                .padding(top = 4.dp, start = 14.dp, end = 14.dp),
+                .padding(top = 2.5.dp, start = 12.dp, end = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                     .background(Color(0xFF061019))
             )
         }
@@ -124,20 +124,20 @@ fun RealisticKeyFob(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = 18.dp,
-                    shape = RoundedCornerShape(30.dp),
+                    elevation = 14.dp,
+                    shape = RoundedCornerShape(24.dp),
                     ambientColor = Color.Black,
                     spotColor = ledColor.copy(alpha = 0.45f)
                 )
-                .clip(RoundedCornerShape(30.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(chromeBezelBrush)
-                .padding(2.5.dp)
+                .padding(2.dp)
         ) {
             // Inner Carbon-Matte Sculpted Key Fob Face
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(fobBodyBrush)
                     .border(
                         width = 1.dp,
@@ -148,14 +148,14 @@ fun RealisticKeyFob(
                                 Color.Black.copy(alpha = 0.5f)
                             )
                         ),
-                        shape = RoundedCornerShape(28.dp)
+                        shape = RoundedCornerShape(22.dp)
                     )
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Top Fob Bezel: RF Transmission Status LED
                     Row(
@@ -201,7 +201,7 @@ fun RealisticKeyFob(
                     // Main Physical Hardware Buttons Row (Icon-only): [Unlock] - (Start/Stop Medallion) - [Lock]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TactileIconFobButton(
@@ -247,7 +247,7 @@ fun RealisticKeyFob(
                     // Bottom Hardware Keys Row (Icon-only): [Call Car] | [Trunk Release]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         TactileIconPillButton(
                             contentDescription = "تماس با سیم‌کارت خودرو",
@@ -311,14 +311,14 @@ private fun PushToStartIconMedallion(
 
     Box(
         modifier = Modifier
-            .size(86.dp)
+            .size(60.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .minimumInteractiveComponentSize()
             .shadow(
-                elevation = if (isPressed) 2.dp else 10.dp,
+                elevation = if (isPressed) 2.dp else 8.dp,
                 shape = CircleShape,
                 spotColor = ringColor
             )
@@ -330,7 +330,7 @@ private fun PushToStartIconMedallion(
                 onClick = onClick
             )
             .testTag("btn_engine")
-            .padding(3.5.dp),
+            .padding(3.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -346,7 +346,7 @@ private fun PushToStartIconMedallion(
                     )
                 )
                 .border(
-                    width = 2.dp,
+                    width = 1.8.dp,
                     color = ringColor.copy(alpha = if (isRunning) 0.95f else 0.7f),
                     shape = CircleShape
                 ),
@@ -356,7 +356,7 @@ private fun PushToStartIconMedallion(
                 imageVector = Icons.Filled.PowerSettingsNew,
                 contentDescription = if (isRunning) "خاموش کردن خودرو" else "روشن کردن خودرو",
                 tint = ringColor,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(25.dp)
             )
         }
     }
@@ -397,20 +397,20 @@ private fun TactileIconFobButton(
 
     Box(
         modifier = modifier
-            .height(72.dp)
+            .height(50.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .minimumInteractiveComponentSize()
             .shadow(
-                elevation = if (isPressed) 1.dp else 6.dp,
-                shape = RoundedCornerShape(18.dp),
+                elevation = if (isPressed) 1.dp else 5.dp,
+                shape = RoundedCornerShape(14.dp),
                 spotColor = if (isActive) accentColor else Color.Black
             )
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(keySurfaceBrush)
-            .border(1.2.dp, borderBrush, RoundedCornerShape(18.dp))
+            .border(1.2.dp, borderBrush, RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -423,7 +423,7 @@ private fun TactileIconFobButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = accentColor,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(23.dp)
         )
     }
 }
@@ -456,23 +456,23 @@ private fun TactileIconPillButton(
 
     Box(
         modifier = modifier
-            .height(52.dp)
+            .height(48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .minimumInteractiveComponentSize()
             .shadow(
-                elevation = if (isPressed) 1.dp else 5.dp,
-                shape = RoundedCornerShape(16.dp),
+                elevation = if (isPressed) 1.dp else 4.dp,
+                shape = RoundedCornerShape(13.dp),
                 spotColor = if (isActive) accentColor else Color.Black
             )
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(surfaceBrush)
             .border(
                 width = 1.dp,
                 color = if (isActive) accentColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(13.dp)
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -486,7 +486,7 @@ private fun TactileIconPillButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = accentColor,
-            modifier = Modifier.size(25.dp)
+            modifier = Modifier.size(21.dp)
         )
     }
 }

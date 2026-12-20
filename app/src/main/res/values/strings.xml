@@ -35,4 +35,10 @@
     <string name="nav_portal">پورتال</string>
     <string name="portal_title">پورتال خودرو</string>
     <string name="settings_portal_url_label">آدرس پورتال خودرو</string>
+    <string name="nav_diag">دیاگ SSAT</string>
+    <string name="diag_title">دیاگ ELM327 و SSAT</string>
+    <string name="diag_connect">اتصال به دیاگ</string>
+    <string name="diag_disconnect">قطع اتصال</string>
+    <string name="diag_read_dtc">اسکن خطاها</string>
+    <string name="diag_clear_dtc">پاک کردن خطاها</string>
 </resources>
