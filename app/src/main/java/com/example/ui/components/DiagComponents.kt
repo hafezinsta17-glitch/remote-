@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ import com.example.model.DtcCode
 import com.example.model.DtcSeverity
 import com.example.model.ElmConnectionState
 import com.example.model.ElmConnectionType
+import com.example.model.ElmHeaderProfile
 import com.example.model.ElmProtocol
 import com.example.model.ParamHealth
 import com.example.model.SsatParamId
@@ -328,6 +330,8 @@ fun ElmConnectionCard(
     state: DiagUiState,
     onSelectConnectionType: (ElmConnectionType) -> Unit,
     onSelectProtocol: (ElmProtocol) -> Unit,
+    onSelectHeaderProfile: (ElmHeaderProfile) -> Unit,
+    onAutoProbeEcu: () -> Unit,
     onSelectDevice: (String) -> Unit,
     onRefreshBluetooth: () -> Unit,
     onRequestPermission: () -> Unit,
@@ -342,7 +346,9 @@ fun ElmConnectionCard(
     val isBusy = connState is ElmConnectionState.Connecting || connState is ElmConnectionState.Initializing
 
     val borderColor = when (connState) {
-        is ElmConnectionState.Connected -> EmeraldEngine.copy(alpha = 0.65f)
+        is ElmConnectionState.Connected -> {
+            if (connState.ecuResponding) EmeraldEngine.copy(alpha = 0.65f) else AmberFlasher.copy(alpha = 0.7f)
+        }
         is ElmConnectionState.Error -> CrimsonLock.copy(alpha = 0.65f)
         is ElmConnectionState.Connecting, is ElmConnectionState.Initializing -> AmberFlasher.copy(alpha = 0.65f)
         ElmConnectionState.Disconnected -> CockpitOutline
@@ -451,6 +457,51 @@ fun ElmConnectionCard(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("diag_protocol_${protocol.command.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // ECU Header profile selector strip (for SSAT KWP2000 physical addressing)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "آدرس / هدر ECU (برای SSAT: خودکار یا 81 10 F1 / 81 11 F1)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateSilver
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ElmHeaderProfile.entries.forEach { profile ->
+                        val selected = state.selectedHeaderProfile == profile
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectHeaderProfile(profile) },
+                            label = {
+                                Text(
+                                    text = profile.shortFa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricCyanContainer,
+                                selectedLabelColor = ElectricCyan,
+                                containerColor = CockpitCard,
+                                labelColor = SlateSilver
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = CockpitOutline,
+                                selectedBorderColor = ElectricCyan.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("diag_header_${profile.name.lowercase()}")
                         )
                     }
                 }
@@ -694,52 +745,138 @@ fun ElmConnectionCard(
             // Status summary line when connected / busy / error
             when (connState) {
                 is ElmConnectionState.Connected -> {
+                    val ecuOk = connState.ecuResponding
+                    val accent = if (ecuOk) EmeraldEngine else AmberFlasher
+                    val container = if (ecuOk) EmeraldContainer.copy(alpha = 0.7f) else AmberContainer.copy(alpha = 0.55f)
+                    val subtitle = buildString {
+                        append(connState.adapterInfo)
+                        append(" • ")
+                        append(connState.protocolLabel)
+                        if (connState.headerLabel.isNotBlank()) {
+                            append(" • ")
+                            append(connState.headerLabel)
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = EmeraldContainer.copy(alpha = 0.7f),
-                        border = BorderStroke(1.dp, EmeraldEngine.copy(alpha = 0.45f))
+                        color = container,
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "متصل به دیاگ خودرو",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = EmeraldEngine
-                                )
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${connState.adapterInfo} • ${connState.protocolLabel}",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 11.sp,
-                                        color = SlateSilver,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = if (ecuOk) "متصل به ECU خودرو" else "آداپتور متصل است، ECU پاسخ نداد",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = accent
                                     )
-                                }
-                            }
-                            connState.batteryVoltage?.let { v ->
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = CockpitCardElevated,
-                                        border = BorderStroke(1.dp, EmeraldEngine.copy(alpha = 0.4f))
-                                    ) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
-                                            text = String.format(java.util.Locale.US, "%.1fV", v),
+                                            text = subtitle,
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = EmeraldEngine,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            fontSize = 11.sp,
+                                            color = SlateSilver,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (ecuOk && connState.supportedPidCount > 0) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = CockpitCardElevated,
+                                                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = "${connState.supportedPidCount} PID",
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    color = ElectricCyan,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    connState.batteryVoltage?.let { v ->
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = CockpitCardElevated,
+                                                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = String.format(java.util.Locale.US, "%.1fV", v),
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = accent,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!ecuOk && !state.ecuDiagnosticHint.isNullOrBlank()) {
+                                Text(
+                                    text = state.ecuDiagnosticHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IceWhite
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onAutoProbeEcu,
+                                enabled = !state.isProbingEcu && !state.isScanningDtc,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("diag_auto_probe_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (ecuOk) ElectricCyan.copy(alpha = 0.65f) else AmberFlasher)
+                            ) {
+                                if (state.isProbingEcu) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = if (ecuOk) ElectricCyan else AmberFlasher
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = if (ecuOk) ElectricCyan else AmberFlasher,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        state.isProbingEcu -> "در حال اسکن پروتکل و هدر SSAT..."
+                                        ecuOk -> "تشخیص خودکار مجدد ECU"
+                                        else -> "تشخیص خودکار ECU"
+                                    },
+                                    color = if (ecuOk) ElectricCyan else AmberFlasher,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

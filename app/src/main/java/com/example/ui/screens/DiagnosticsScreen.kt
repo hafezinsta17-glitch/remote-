@@ -106,7 +106,9 @@ import com.example.viewmodel.DiagUiState
 import com.example.viewmodel.DiagViewModel
 
 private val QUICK_COMMANDS = listOf(
-    "ATZ", "ATRV", "ATDP", "ATSP5", "0100", "0101", "03", "07", "0902", "2101"
+    "ATZ", "ATRV", "ATDP", "ATSP5", "ATFI", "81", "1081", "0100", "0101", "010C",
+    "03", "07", "1800FF00", "17FF00", "14FF00", "2101", "2180", "3E",
+    "ATSH8110F1", "ATSH8111F1", "ATSHC133F1"
 )
 
 @Composable
@@ -150,6 +152,8 @@ fun DiagnosticsScreen(
                         state = state,
                         onSelectConnectionType = diagViewModel::setConnectionType,
                         onSelectProtocol = diagViewModel::setProtocol,
+                        onSelectHeaderProfile = diagViewModel::setHeaderProfile,
+                        onAutoProbeEcu = diagViewModel::autoProbeEcu,
                         onSelectDevice = diagViewModel::selectBluetoothDevice,
                         onRefreshBluetooth = diagViewModel::refreshBluetoothState,
                         onRequestPermission = diagViewModel::requestBluetoothPermissions,
@@ -176,6 +180,13 @@ fun DiagnosticsScreen(
                                 onTogglePolling = diagViewModel::toggleLivePolling,
                                 onPollOnce = diagViewModel::pollOnce
                             )
+                        }
+
+                        val connectedState = state.connectionState as? ElmConnectionState.Connected
+                        if (connectedState != null && !connectedState.ecuResponding && !state.ecuDiagnosticHint.isNullOrBlank()) {
+                            item(key = "live_ecu_hint") {
+                                EcuHintBanner(hint = state.ecuDiagnosticHint!!)
+                            }
                         }
 
                         if (!isConnected && state.liveReadings.isEmpty()) {
@@ -256,11 +267,36 @@ fun DiagnosticsScreen(
                             )
                         }
 
+                        val connectedState = state.connectionState as? ElmConnectionState.Connected
+                        if (connectedState != null && !connectedState.ecuResponding && !state.ecuDiagnosticHint.isNullOrBlank()) {
+                            item(key = "dtc_ecu_hint") {
+                                EcuHintBanner(hint = state.ecuDiagnosticHint!!)
+                            }
+                        }
+
+                        if (!state.lastDtcMethodFa.isNullOrBlank()) {
+                            item(key = "dtc_method_badge") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = ElectricCyanContainer.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "روش خواندن خطا: ${state.lastDtcMethodFa}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ElectricCyan,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         if (!isConnected && !state.hasScannedDtc) {
                             item(key = "dtc_empty_disconnected") {
                                 EmptyConnectionBanner(
                                     title = "آماده عیب‌یابی ECU",
-                                    body = "پس از اتصال به آداپتور ELM327 و باز بودن سوئیچ خودرو، دکمه «اسکن خطاها» را بزنید تا خطاهای فعال (03)، معلق (07) و وضعیت چراغ چک موتور خوانده شوند."
+                                    body = "پس از اتصال به آداپتور ELM327 و باز بودن سوئیچ خودرو، دکمه «اسکن خطاها» را بزنید تا خطاهای فعال (03)، معلق (07) و همچنین سرویس‌های KWP2000 (1800FF00 / 17FF00) خوانده شوند."
                                 )
                             }
                         } else if (state.hasScannedDtc && state.activeDtcs.isEmpty() && state.pendingDtcs.isEmpty()) {
@@ -821,6 +857,36 @@ private fun EmptyConnectionBanner(
                 style = MaterialTheme.typography.bodySmall,
                 color = SlateSilver,
                 textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun EcuHintBanner(hint: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = AmberContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, AmberFlasher.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                tint = AmberFlasher,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = IceWhite
             )
         }
     }

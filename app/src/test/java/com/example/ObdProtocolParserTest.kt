@@ -137,4 +137,82 @@ class ObdProtocolParserTest {
         assertTrue(unknown.descriptionFa.contains("شبکه"))
         assertEquals(DtcSeverity.INFO, unknown.severity)
     }
+
+    @Test
+    fun parseDtcResponse_preservesC03xxChassisCodes() {
+        // 0x4301 decodes to C0301 (must not be dropped as a bogus header)
+        val codes = ObdProtocolParser.parseDtcResponse("43 43 01 00 00", isPending = false)
+        assertEquals(1, codes.size)
+        assertEquals("C0301", codes[0].code)
+    }
+
+    @Test
+    fun parseKwpDtcResponse_decodes58And57Formats() {
+        // 58 <count=02> <P0115 status=0x60 stored> <P0300 status=0x20 pending>
+        val resp58 = ObdProtocolParser.parseKwpDtcResponse("58 02 01 15 60 03 00 20")
+        assertEquals(2, resp58.size)
+        assertEquals("P0115", resp58[0].code)
+        assertFalse(resp58[0].isPending)
+        assertEquals("P0300", resp58[1].code)
+        assertTrue(resp58[1].isPending)
+
+        // 58 with 0 faults
+        assertTrue(ObdProtocolParser.parseKwpDtcResponse("58 00").isEmpty())
+
+        // 57 <count=02> <P0105> <P0505>
+        val resp57 = ObdProtocolParser.parseKwpDtcResponse("57 02 01 05 05 05")
+        assertEquals(2, resp57.size)
+        assertEquals("P0105", resp57[0].code)
+        assertFalse(resp57[0].isPending)
+        assertEquals("P0505", resp57[1].code)
+        assertFalse(resp57[1].isPending)
+    }
+
+    @Test
+    fun parseSupportedPids_decodesObdBitmask() {
+        // 41 00 BE 1F A8 13 -> includes PIDs 01,03,04,05,06,07,0C,0D,0E,0F,10,11,13,15,1C,1F,20
+        val pids = ObdProtocolParser.parseSupportedPids("41 00 BE 1F A8 13", basePid = 0x00)
+        assertTrue(pids.contains(0x01))
+        assertTrue(pids.contains(0x05))
+        assertTrue(pids.contains(0x0C))
+        assertTrue(pids.contains(0x0D))
+        assertTrue(pids.contains(0x11))
+        assertTrue(pids.contains(0x20))
+        assertFalse(pids.contains(0x02))
+        assertFalse(pids.contains(0x0A))
+    }
+
+    @Test
+    fun negativeResponses_detectedAndDescribed() {
+        assertTrue(ObdProtocolParser.isNegativeResponse("7F 01 11"))
+        assertTrue(ObdProtocolParser.isErrorResponse("7F 01 11"))
+        val desc11 = ObdProtocolParser.describeNegativeResponse("7F 01 11")
+        assertNotNull(desc11)
+        assertTrue(desc11!!.contains("7F 01 11"))
+
+        assertTrue(ObdProtocolParser.isNegativeResponse("7F 03 22"))
+        val desc22 = ObdProtocolParser.describeNegativeResponse("7F 03 22")
+        assertNotNull(desc22)
+        assertTrue(desc22!!.contains("7F 03 22"))
+
+        assertTrue(ObdProtocolParser.isNegativeResponse("7F 01 78"))
+        val desc78 = ObdProtocolParser.describeNegativeResponse("7F 01 78")
+        assertNotNull(desc78)
+        assertTrue(desc78!!.contains("7F 01 78"))
+
+        // ResponsePending preface followed by positive RPM reply should NOT be treated as error
+        assertFalse(ObdProtocolParser.isNegativeResponse("7F 01 78 41 0C 1A F8"))
+        assertEquals("410C1AF8", ObdProtocolParser.normalizeHex("7F 01 78 41 0C 1A F8"))
+        val rpm = ObdProtocolParser.parseSsatParameter(SsatParamId.RPM, "7F 01 78 41 0C 1A F8")
+        assertNotNull(rpm)
+        assertEquals(1726f, rpm!!.value, 0.01f)
+    }
+
+    @Test
+    fun isClearDtcSuccess_acceptsObdAndKwpPositiveReplies() {
+        assertTrue(ObdProtocolParser.isClearDtcSuccess("44"))
+        assertTrue(ObdProtocolParser.isClearDtcSuccess("54"))
+        assertFalse(ObdProtocolParser.isClearDtcSuccess("7F 04 22"))
+        assertFalse(ObdProtocolParser.isClearDtcSuccess("NO DATA"))
+    }
 }

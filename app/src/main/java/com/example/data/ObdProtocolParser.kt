@@ -15,7 +15,11 @@ object ObdProtocolParser {
         "UNABLE TO CONNECT",
         "CAN ERROR",
         "BUS INIT",
+        "BUS ERROR",
+        "FB ERROR",
+        "DATA ERROR",
         "STOPPED",
+        "BUFFER FULL",
         "ERROR",
         "?"
     )
@@ -23,9 +27,58 @@ object ObdProtocolParser {
     fun isErrorResponse(raw: String): Boolean {
         val cleaned = raw.uppercase(Locale.US).trim()
         if (cleaned.isEmpty()) return true
+        if (isNegativeResponse(cleaned)) return true
         return ERROR_TOKENS.any { token ->
             if (token == "?") cleaned == "?" || cleaned.contains(" ?") else cleaned.contains(token)
         }
+    }
+
+    fun isNegativeResponse(raw: String): Boolean {
+        val hex = normalizeHex(raw)
+        // KWP2000 / UDS negative response frame: 7F <service> <nrc>
+        // Ignore pure "7F xx 78" (Response Pending) only if followed by a real positive response
+        if (hex.startsWith("7F") && hex.length >= 6) {
+            val nrc = hex.substring(4, 6)
+            if (nrc == "78" && hex.length > 6) return false
+            return true
+        }
+        return false
+    }
+
+    fun describeNegativeResponse(raw: String): String? {
+        val hex = normalizeHex(raw)
+        if (!hex.startsWith("7F") || hex.length < 6) return null
+        val sid = hex.substring(2, 4)
+        val nrc = hex.substring(4, 6)
+        val reason = when (nrc) {
+            "10" -> "رد عمومی از ECU"
+            "11" -> "سرویس ($sid) توسط SSAT پشتیبانی نمی‌شود"
+            "12" -> "زیرسرویس نامعتبر یا پشتیبانی‌نشده"
+            "13" -> "طول پیام نامعتبر است"
+            "21" -> "ECU مشغول است، دوباره تلاش کنید"
+            "22" -> "شرایط برقرار نیست (سوئیچ باز / موتور خاموش باشد)"
+            "31" -> "درخواست خارج از محدوده"
+            "33" -> "دسترسی امنیتی لازم است"
+            "78" -> "ECU در حال پردازش پاسخ است"
+            "7E" -> "زیرسرویس در این سشن فعال نیست"
+            "7F" -> "سرویس ($sid) در این سشن فعال نیست"
+            "80" -> "نیاز به شروع سشن دیاگ (10 81)"
+            else -> "کد خطای پاسخ منفی ECU: 0x$nrc"
+        }
+        return "7F $sid $nrc — $reason"
+    }
+
+    fun isPositiveEcuResponse(raw: String): Boolean {
+        val cleaned = raw.uppercase(Locale.US).trim()
+        if (cleaned.isEmpty() || isErrorResponse(cleaned)) return false
+        val hex = normalizeHex(cleaned)
+        if (hex.length < 2) return false
+        val first = hex.substring(0, 2)
+        // Positive OBD-II / KWP2000 response service IDs:
+        // 41 (Mode 01), 43/47 (DTC), 44 (Clear), 50 (StartSession),
+        // 57/58 (KWP DTC), 54 (KWP Clear), 61 (Mode 21), 7E (TesterPresent), C1 (StartComm)
+        return first in setOf("41", "43", "44", "47", "50", "54", "57", "58", "61", "7E", "C1") ||
+            hex.contains("4100") || hex.contains("410C") || hex.contains("4105")
     }
 
     fun normalizeHex(raw: String): String {
@@ -39,13 +92,31 @@ object ObdProtocolParser {
             .uppercase(Locale.US)
         // Strip ISO-15765 frame index prefixes like "0:" "1:" when present
         val withoutFramePrefix = upper.replace(Regex("(^|\\s)[0-9A-F]:"), " ")
-        return withoutFramePrefix.filter { it in '0'..'9' || it in 'A'..'F' }
+        val rawHex = withoutFramePrefix.filter { it in '0'..'9' || it in 'A'..'F' }
+        // Strip leading KWP2000 "7F xx 78" ResponsePending preface only if a real reply follows it
+        val stripped = rawHex.replace(Regex("^(7F[0-9A-F]{2}78)+"), "")
+        return if (stripped.isNotEmpty()) stripped else rawHex
     }
 
     fun parseVoltage(raw: String): Float? {
         val match = Regex("(\\d{1,2}(?:\\.\\d{1,2})?)\\s*V?", RegexOption.IGNORE_CASE).find(raw)
         val value = match?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: return null
         return if (value in 4.0f..28.0f) value else null
+    }
+
+    fun parseSupportedPids(rawResponse: String, basePid: Int = 0x00): Set<Int> {
+        val bytes = parsePidBytes(rawResponse, 0x01, basePid) ?: return emptySet()
+        if (bytes.size < 4) return emptySet()
+        val supported = LinkedHashSet<Int>()
+        for (byteIndex in 0 until 4) {
+            val b = bytes[byteIndex]
+            for (bit in 0 until 8) {
+                if ((b and (1 shl (7 - bit))) != 0) {
+                    supported.add(basePid + byteIndex * 8 + bit + 1)
+                }
+            }
+        }
+        return supported
     }
 
     fun parsePidBytes(raw: String, modeByte: Int, pidByte: Int): List<Int>? {
@@ -122,7 +193,6 @@ object ObdProtocolParser {
         val headerIdx = hex.indexOf(expectedHeader)
         if (headerIdx < 0) return emptyList()
 
-        // Extract payload bytes after all matching 43/47 headers across multi-ECU/frame responses
         val payload = hex.substring(headerIdx + 2)
         val codes = LinkedHashSet<String>()
 
@@ -139,22 +209,84 @@ object ObdProtocolParser {
         while (offset + 3 < payload.length) {
             val wordHex = payload.substring(offset, offset + 4)
             offset += 4
-            if (wordHex == "0000" || wordHex.startsWith("43") || wordHex.startsWith("47")) continue
-            val firstByte = wordHex.substring(0, 2).toIntOrNull(16) ?: continue
-            val secondByte = wordHex.substring(2, 4).toIntOrNull(16) ?: continue
-            val prefixChar = when ((firstByte ushr 6) and 0x03) {
-                0 -> 'P'
-                1 -> 'C'
-                2 -> 'B'
-                else -> 'U'
-            }
-            val digit1 = (firstByte ushr 4) and 0x03
-            val digit2 = firstByte and 0x0F
-            val code = String.format(Locale.US, "%c%d%X%02X", prefixChar, digit1, digit2, secondByte)
-            codes.add(code)
+            if (wordHex == "0000") continue
+            decodeDtcWord(wordHex)?.let { codes.add(it) }
         }
 
         return codes.map { code -> SsatDtcDictionary.describe(code, isPending) }
+    }
+
+    /**
+     * Parses KWP2000 (ISO 14230) proprietary DTC responses used by Iranian SSAT / Sagem / Siemens / Valeo ECUs:
+     *  - Service 0x18 (ReadDTCByStatus): `58 <count> <DTC_H> <DTC_L> <status> ...` (3 bytes per DTC)
+     *  - Service 0x17 (ReadStatusOfDTC / ReadDTC): `57 <count> <DTC_H> <DTC_L> ...` (2 bytes per DTC)
+     */
+    fun parseKwpDtcResponse(rawResponse: String): List<DtcCode> {
+        if (isErrorResponse(rawResponse)) return emptyList()
+        val hex = normalizeHex(rawResponse)
+        val codes = LinkedHashMap<String, Boolean>() // code -> isPending
+
+        val idx58 = hex.indexOf("58")
+        if (idx58 >= 0 && hex.length >= idx58 + 4) {
+            val count = hex.substring(idx58 + 2, idx58 + 4).toIntOrNull(16) ?: 0
+            var offset = idx58 + 4
+            var parsed = 0
+            while (parsed < count && offset + 5 < hex.length) {
+                val wordHex = hex.substring(offset, offset + 4)
+                val statusByte = hex.substring(offset + 4, offset + 6).toIntOrNull(16) ?: 0
+                offset += 6
+                parsed++
+                if (wordHex == "0000") continue
+                decodeDtcWord(wordHex)?.let { code ->
+                    // KWP2000 status bit 5/6 indicates stored/confirmed vs intermittent/pending
+                    val isPending = (statusByte and 0x40) == 0 && (statusByte and 0x20) != 0
+                    codes[code] = isPending
+                }
+            }
+            if (codes.isNotEmpty() || count == 0) {
+                return codes.map { (code, pending) -> SsatDtcDictionary.describe(code, pending) }
+            }
+        }
+
+        val idx57 = hex.indexOf("57")
+        if (idx57 >= 0 && hex.length >= idx57 + 4) {
+            val count = hex.substring(idx57 + 2, idx57 + 4).toIntOrNull(16) ?: 0
+            var offset = idx57 + 4
+            var parsed = 0
+            while (parsed < count && offset + 3 < hex.length) {
+                val wordHex = hex.substring(offset, offset + 4)
+                offset += 4
+                parsed++
+                if (wordHex == "0000") continue
+                decodeDtcWord(wordHex)?.let { code ->
+                    codes[code] = false
+                }
+            }
+            return codes.map { (code, pending) -> SsatDtcDictionary.describe(code, pending) }
+        }
+
+        return emptyList()
+    }
+
+    fun isClearDtcSuccess(raw: String): Boolean {
+        val hex = normalizeHex(raw)
+        if (isErrorResponse(raw)) return false
+        return hex.startsWith("44") || hex.contains("44") || hex.startsWith("54") || hex.contains("54")
+    }
+
+    private fun decodeDtcWord(wordHex: String): String? {
+        if (wordHex.length != 4) return null
+        val firstByte = wordHex.substring(0, 2).toIntOrNull(16) ?: return null
+        val secondByte = wordHex.substring(2, 4).toIntOrNull(16) ?: return null
+        val prefixChar = when ((firstByte ushr 6) and 0x03) {
+            0 -> 'P'
+            1 -> 'C'
+            2 -> 'B'
+            else -> 'U'
+        }
+        val digit1 = (firstByte ushr 4) and 0x03
+        val digit2 = firstByte and 0x0F
+        return String.format(Locale.US, "%c%d%X%02X", prefixChar, digit1, digit2, secondByte)
     }
 
     fun evaluateHealth(param: SsatParamId, value: Float): ParamHealth {

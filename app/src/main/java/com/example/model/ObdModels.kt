@@ -13,6 +13,21 @@ enum class ElmProtocol(val command: String, val labelFa: String, val shortFa: St
     CAN_11BIT_500("ATSP6", "CAN 11-bit 500k (ATSP6)", "CAN 500k")
 }
 
+enum class ElmHeaderProfile(
+    val shortFa: String,
+    val labelFa: String,
+    val headerHex: String?,
+    val targetAddressHex: String?,
+    val wakeupMsgHex: String?
+) {
+    AUTO("خودکار", "تشخیص خودکار آدرس ECU", null, null, null),
+    OBD_KWP("OBD C133", "OBD-II استاندارد (C1 33 F1)", "C133F1", null, null),
+    SSAT_KWP_10("SSAT 10", "SSAT فیزیکی (81 10 F1)", "8110F1", "10", "8110F13E"),
+    SSAT_KWP_11("SSAT 11", "SSAT / Siemens (81 11 F1)", "8111F1", "11", "8111F13E"),
+    SSAT_KWP_7A("7AF1", "Valeo / S2000 (81 7A F1)", "817AF1", "7A", "817AF13E"),
+    ISO_9141_68("ISO 686A", "ISO 9141-2 (68 6A F1)", "686AF1", null, null)
+}
+
 enum class DiagTab(val labelFa: String) {
     LIVE_PARAMS("پارامترهای SSAT"),
     FAULT_CODES("عیب‌یابی (DTC)"),
@@ -40,7 +55,10 @@ sealed interface ElmConnectionState {
         val endpointLabel: String,
         val adapterInfo: String,
         val protocolLabel: String,
-        val batteryVoltage: Float? = null
+        val headerLabel: String = "",
+        val batteryVoltage: Float? = null,
+        val ecuResponding: Boolean = false,
+        val supportedPidCount: Int = 0
     ) : ElmConnectionState
     data class Error(val messageFa: String) : ElmConnectionState
 }
@@ -54,26 +72,27 @@ enum class SsatParamId(
     val labelFa: String,
     val unit: String,
     val command: String,
+    val pidByte: Int?,
     val minNormal: Float,
     val maxNormal: Float,
     val maxCritical: Float?,
     val minCritical: Float?,
     val decimals: Int = 0
 ) {
-    RPM("دور موتور", "rpm", "010C", 700f, 3500f, 6000f, null, 0),
-    COOLANT_TEMP("دمای آب موتور", "°C", "0105", 75f, 98f, 105f, null, 0),
-    BATTERY_VOLTAGE("ولتاژ باتری / دینام", "V", "ATRV", 12.2f, 14.6f, 15.2f, 11.4f, 1),
-    MAP("فشار منیفولد (MAP)", "kPa", "010B", 24f, 55f, 105f, 10f, 0),
-    TPS("زاویه دریچه گاز (TPS)", "%", "0111", 0f, 85f, 98f, null, 1),
-    IGNITION_ADVANCE("آوانس جرقه", "°", "010E", 2f, 32f, 48f, -12f, 1),
-    VEHICLE_SPEED("سرعت خودرو", "km/h", "010D", 0f, 120f, 170f, null, 0),
-    IAT("دمای هوای ورودی (IAT)", "°C", "010F", 5f, 55f, 75f, null, 0),
-    O2_SENSOR("ولتاژ سنسور اکسیژن", "V", "0114", 0.1f, 0.9f, 1.15f, null, 2),
-    ENGINE_LOAD("بار موتور", "%", "0104", 10f, 75f, 95f, null, 0),
-    STFT("اصلاح سوخت کوتاه‌مدت", "%", "0106", -10f, 10f, 25f, -25f, 1),
-    LTFT("اصلاح سوخت بلندمدت", "%", "0107", -10f, 10f, 20f, -20f, 1),
-    MAF("جرم هوای ورودی (MAF)", "g/s", "0110", 1.5f, 45f, null, null, 1),
-    RUNTIME("زمان کارکرد موتور", "s", "011F", 0f, 36000f, null, null, 0)
+    RPM("دور موتور", "rpm", "010C", 0x0C, 700f, 3500f, 6000f, null, 0),
+    COOLANT_TEMP("دمای آب موتور", "°C", "0105", 0x05, 75f, 98f, 105f, null, 0),
+    BATTERY_VOLTAGE("ولتاژ باتری / دینام", "V", "ATRV", null, 12.2f, 14.6f, 15.2f, 11.4f, 1),
+    MAP("فشار منیفولد (MAP)", "kPa", "010B", 0x0B, 24f, 55f, 105f, 10f, 0),
+    TPS("زاویه دریچه گاز (TPS)", "%", "0111", 0x11, 0f, 85f, 98f, null, 1),
+    IGNITION_ADVANCE("آوانس جرقه", "°", "010E", 0x0E, 2f, 32f, 48f, -12f, 1),
+    VEHICLE_SPEED("سرعت خودرو", "km/h", "010D", 0x0D, 0f, 120f, 170f, null, 0),
+    IAT("دمای هوای ورودی (IAT)", "°C", "010F", 0x0F, 5f, 55f, 75f, null, 0),
+    O2_SENSOR("ولتاژ سنسور اکسیژن", "V", "0114", 0x14, 0.1f, 0.9f, 1.15f, null, 2),
+    ENGINE_LOAD("بار موتور", "%", "0104", 0x04, 10f, 75f, 95f, null, 0),
+    STFT("اصلاح سوخت کوتاه‌مدت", "%", "0106", 0x06, -10f, 10f, 25f, -25f, 1),
+    LTFT("اصلاح سوخت بلندمدت", "%", "0107", 0x07, -10f, 10f, 20f, -20f, 1),
+    MAF("جرم هوای ورودی (MAF)", "g/s", "0110", 0x10, 1.5f, 45f, null, null, 1),
+    RUNTIME("زمان کارکرد موتور", "s", "011F", 0x1F, 0f, 36000f, null, null, 0)
 }
 
 data class SsatParameterReading(

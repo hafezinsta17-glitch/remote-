@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.model.ElmDeviceItem
+import com.example.model.ElmHeaderProfile
 import com.example.model.ElmProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,7 +27,16 @@ import java.util.UUID
 data class ElmInitInfo(
     val adapterInfo: String,
     val protocolLabel: String,
-    val batteryVoltage: Float?
+    val headerLabel: String,
+    val batteryVoltage: Float?,
+    val ecuResponding: Boolean,
+    val supportedPids: Set<Int> = emptySet(),
+    val diagnosticHintFa: String? = null
+)
+
+private data class ProbeCandidate(
+    val protocol: ElmProtocol,
+    val header: ElmHeaderProfile
 )
 
 class Elm327Client {
@@ -99,7 +109,9 @@ class Elm327Client {
         context: Context,
         macAddress: String,
         protocol: ElmProtocol,
-        onStep: (String) -> Unit
+        headerProfile: ElmHeaderProfile,
+        onStep: (String) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
     ): Result<ElmInitInfo> = withContext(Dispatchers.IO) {
         if (!hasBluetoothPermission(context)) {
             return@withContext Result.failure(SecurityException("مجوز دسترسی به بلوتوث داده نشده است."))
@@ -132,7 +144,7 @@ class Elm327Client {
             inputStream = socket.inputStream
             outputStream = socket.outputStream
 
-            val initInfo = runInitSequence(protocol, onStep)
+            val initInfo = runInitAndProbe(protocol, headerProfile, onStep, onLog)
             Result.success(initInfo)
         } catch (e: Exception) {
             disconnect()
@@ -146,7 +158,9 @@ class Elm327Client {
         host: String,
         port: Int,
         protocol: ElmProtocol,
-        onStep: (String) -> Unit
+        headerProfile: ElmHeaderProfile,
+        onStep: (String) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
     ): Result<ElmInitInfo> = withContext(Dispatchers.IO) {
         val cleanHost = host.trim()
         if (cleanHost.isEmpty() || port !in 1..65535) {
@@ -157,12 +171,12 @@ class Elm327Client {
             onStep("در حال اتصال TCP به $cleanHost:$port...")
             val socket = Socket()
             socket.connect(InetSocketAddress(cleanHost, port), 5000)
-            socket.soTimeout = 3500
+            socket.soTimeout = 4500
             wifiSocket = socket
             inputStream = socket.getInputStream()
             outputStream = socket.getOutputStream()
 
-            val initInfo = runInitSequence(protocol, onStep)
+            val initInfo = runInitAndProbe(protocol, headerProfile, onStep, onLog)
             Result.success(initInfo)
         } catch (e: Exception) {
             disconnect()
@@ -172,51 +186,278 @@ class Elm327Client {
         }
     }
 
-    private suspend fun runInitSequence(
+    suspend fun probeSsatSession(
+        preferredProtocol: ElmProtocol,
+        preferredHeader: ElmHeaderProfile,
+        onStep: (String) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
+    ): Result<ElmInitInfo> = withContext(Dispatchers.IO) {
+        commandMutex.withLock {
+            if (!isTransportOpen) {
+                return@withLock Result.failure(IOException("اتصال به آداپتور ELM327 برقرار نیست."))
+            }
+            try {
+                val atiResp = cleanText(sendRawInternal("ATI", timeoutMs = 1500L))
+                val adapterInfo = atiResp.takeIf { it.isNotBlank() && !ObdProtocolParser.isErrorResponse(it) } ?: "ELM327"
+                val voltRaw = sendRawInternal("ATRV", timeoutMs = 1500L)
+                val batteryVoltage = ObdProtocolParser.parseVoltage(voltRaw)
+                val info = probeCandidatesInternal(
+                    adapterInfo = adapterInfo,
+                    batteryVoltage = batteryVoltage,
+                    suspectedV21 = adapterInfo.contains("v2.1", ignoreCase = true),
+                    preferredProtocol = preferredProtocol,
+                    preferredHeader = preferredHeader,
+                    forceAutoScan = true,
+                    onStep = onStep,
+                    onLog = onLog
+                )
+                Result.success(info)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    private suspend fun runInitAndProbe(
         protocol: ElmProtocol,
-        onStep: (String) -> Unit
+        headerProfile: ElmHeaderProfile,
+        onStep: (String) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
     ): ElmInitInfo {
         onStep("بازنشانی آداپتور (ATZ)...")
-        val resetResp = sendRawInternal("ATZ", timeoutMs = 2800L)
-        delay(350)
+        val resetResp = sendRawInternal("ATZ", timeoutMs = 3000L)
+        onLog("ATZ", resetResp.ifBlank { "(خالی)" }, ObdProtocolParser.isErrorResponse(resetResp) && resetResp.isBlank())
+        delay(650)
 
-        onStep("تنظیم قالب پیام‌ها (ATE0 / ATL0 / ATS0)...")
+        onStep("تنظیم ELM327 برای KWP2000 / SSAT...")
         sendRawInternal("ATE0", timeoutMs = 1500L)
         sendRawInternal("ATL0", timeoutMs = 1500L)
         sendRawInternal("ATS0", timeoutMs = 1500L)
         sendRawInternal("ATH0", timeoutMs = 1500L)
-
-        onStep("انتخاب پروتکل ${protocol.shortFa}...")
-        sendRawInternal(protocol.command, timeoutMs = 2000L)
+        val atalResp = sendRawInternal("ATAL", timeoutMs = 1200L)
+        sendRawInternal("ATST FF", timeoutMs = 1200L)
+        sendRawInternal("ATSW 96", timeoutMs = 1200L)
 
         val atiResp = sendRawInternal("ATI", timeoutMs = 1500L)
         val adapterInfo = listOf(atiResp, resetResp)
             .map { cleanText(it) }
             .firstOrNull { it.isNotBlank() && !ObdProtocolParser.isErrorResponse(it) }
             ?: "ELM327"
-
-        val atdpResp = cleanText(sendRawInternal("ATDP", timeoutMs = 1800L))
-        val protocolLabel = if (atdpResp.isNotBlank() && !ObdProtocolParser.isErrorResponse(atdpResp)) {
-            atdpResp
-        } else {
-            protocol.labelFa
-        }
+        onLog("ATI", adapterInfo, false)
 
         val voltRaw = sendRawInternal("ATRV", timeoutMs = 1500L)
         val batteryVoltage = ObdProtocolParser.parseVoltage(voltRaw)
+        onLog("ATRV", voltRaw.ifBlank { "(خالی)" }, batteryVoltage == null)
 
-        // Probe supported PIDs so KWP2000 / SSAT bus initializes cleanly
-        onStep("همگام‌سازی با ECU (0100)...")
-        sendRawInternal("0100", timeoutMs = 3000L)
+        val suspectedV21 = adapterInfo.contains("v2.1", ignoreCase = true) || atalResp.contains("?")
 
-        return ElmInitInfo(
+        return probeCandidatesInternal(
             adapterInfo = adapterInfo,
-            protocolLabel = protocolLabel,
-            batteryVoltage = batteryVoltage
+            batteryVoltage = batteryVoltage,
+            suspectedV21 = suspectedV21,
+            preferredProtocol = protocol,
+            preferredHeader = headerProfile,
+            forceAutoScan = false,
+            onStep = onStep,
+            onLog = onLog
         )
     }
 
-    suspend fun sendCommand(command: String, timeoutMs: Long = 2600L): Result<String> =
+    private suspend fun probeCandidatesInternal(
+        adapterInfo: String,
+        batteryVoltage: Float?,
+        suspectedV21: Boolean,
+        preferredProtocol: ElmProtocol,
+        preferredHeader: ElmHeaderProfile,
+        forceAutoScan: Boolean,
+        onStep: (String) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
+    ): ElmInitInfo {
+        val candidates = buildCandidateList(preferredProtocol, preferredHeader, forceAutoScan)
+
+        var lastProtocolLabel = preferredProtocol.labelFa
+        var lastHeaderLabel = preferredHeader.shortFa
+
+        for (candidate in candidates) {
+            val stepLabel = "${candidate.protocol.shortFa} / ${candidate.header.shortFa}"
+            onStep("آزمایش ارتباط با ECU: $stepLabel...")
+
+            // Stop previous keep-alive wakeup if any
+            sendRawInternal("ATWM 00", timeoutMs = 800L)
+            sendRawInternal("ATPC", timeoutMs = 800L)
+
+            val protoResp = sendRawInternal(candidate.protocol.command, timeoutMs = 1500L)
+            lastProtocolLabel = candidate.protocol.labelFa
+            lastHeaderLabel = candidate.header.shortFa
+
+            if (protoResp.contains("?")) {
+                onLog(candidate.protocol.command, protoResp, true)
+                continue
+            }
+
+            // Configure KWP2000 / ISO header & target ECU address
+            val header = candidate.header
+            if (header.headerHex != null) {
+                sendRawInternal("ATSH ${header.headerHex}", timeoutMs = 1200L)
+            } else {
+                sendRawInternal("ATD", timeoutMs = 1200L)
+                sendRawInternal("ATE0", timeoutMs = 1000L)
+                sendRawInternal("ATL0", timeoutMs = 1000L)
+                sendRawInternal("ATS0", timeoutMs = 1000L)
+                sendRawInternal("ATH0", timeoutMs = 1000L)
+                sendRawInternal("ATAL", timeoutMs = 1000L)
+                sendRawInternal("ATST FF", timeoutMs = 1000L)
+                sendRawInternal(candidate.protocol.command, timeoutMs = 1200L)
+            }
+
+            if (header.targetAddressHex != null) {
+                sendRawInternal("ATIIA ${header.targetAddressHex}", timeoutMs = 1200L)
+            }
+
+            if (header.wakeupMsgHex != null) {
+                sendRawInternal("ATWM ${header.wakeupMsgHex}", timeoutMs = 1200L)
+            }
+
+            // On KWP2000 Fast Init physical sessions, explicitly trigger Fast Init + StartSession
+            if (candidate.protocol == ElmProtocol.KWP_FAST && header.targetAddressHex != null) {
+                val fiResp = sendRawInternal("ATFI", timeoutMs = 3500L)
+                onLog("ATFI (${header.shortFa})", fiResp.ifBlank { "(خالی)" }, ObdProtocolParser.isErrorResponse(fiResp))
+                delay(120)
+                val startSess = sendRawInternal("1081", timeoutMs = 2500L)
+                onLog("1081", startSess.ifBlank { "(خالی)" }, ObdProtocolParser.isErrorResponse(startSess))
+                delay(80)
+            }
+
+            // Probe 1: OBD-II Supported PIDs (0100)
+            val resp0100 = sendRawInternal("0100", timeoutMs = 4500L)
+            val err0100 = ObdProtocolParser.isErrorResponse(resp0100)
+            onLog("0100 [$stepLabel]", formatRespForLog(resp0100), err0100)
+
+            if (!err0100 && ObdProtocolParser.isPositiveEcuResponse(resp0100)) {
+                val supported = LinkedHashSet<Int>()
+                supported.addAll(ObdProtocolParser.parseSupportedPids(resp0100, 0x00))
+                if (supported.contains(0x20)) {
+                    val resp0120 = sendRawInternal("0120", timeoutMs = 2500L)
+                    if (!ObdProtocolParser.isErrorResponse(resp0120)) {
+                        supported.addAll(ObdProtocolParser.parseSupportedPids(resp0120, 0x20))
+                    }
+                }
+                val atdp = cleanText(sendRawInternal("ATDP", timeoutMs = 1200L))
+                val protoLabel = atdp.takeIf { it.isNotBlank() && !ObdProtocolParser.isErrorResponse(it) }
+                    ?: candidate.protocol.labelFa
+                return ElmInitInfo(
+                    adapterInfo = adapterInfo,
+                    protocolLabel = protoLabel,
+                    headerLabel = header.headerHex ?: "پیش‌فرض",
+                    batteryVoltage = batteryVoltage,
+                    ecuResponding = true,
+                    supportedPids = supported,
+                    diagnosticHintFa = null
+                )
+            }
+
+            // Probe 2: Direct RPM (010C) in case SSAT skips 0100
+            val resp010C = sendRawInternal("010C", timeoutMs = 2800L)
+            if (ObdProtocolParser.parseSsatParameter(com.example.model.SsatParamId.RPM, resp010C) != null) {
+                onLog("010C [$stepLabel]", resp010C, false)
+                val atdp = cleanText(sendRawInternal("ATDP", timeoutMs = 1200L))
+                return ElmInitInfo(
+                    adapterInfo = adapterInfo,
+                    protocolLabel = atdp.takeIf { it.isNotBlank() && !ObdProtocolParser.isErrorResponse(it) }
+                        ?: candidate.protocol.labelFa,
+                    headerLabel = header.headerHex ?: "پیش‌فرض",
+                    batteryVoltage = batteryVoltage,
+                    ecuResponding = true,
+                    supportedPids = emptySet(),
+                    diagnosticHintFa = "ECU به دور موتور پاسخ داد اما لیست PID (0100) را ارسال نکرد."
+                )
+            }
+
+            // Probe 3: KWP2000 physical ReadDTCByStatus (1800FF00) for non-OBD SSAT firmware
+            if (candidate.protocol == ElmProtocol.KWP_FAST && header.targetAddressHex != null) {
+                val resp18 = sendRawInternal("1800FF00", timeoutMs = 3000L)
+                val is18Ok = ObdProtocolParser.isPositiveEcuResponse(resp18)
+                onLog("1800FF00 [$stepLabel]", formatRespForLog(resp18), !is18Ok)
+                if (is18Ok) {
+                    return ElmInitInfo(
+                        adapterInfo = adapterInfo,
+                        protocolLabel = "${candidate.protocol.shortFa} (KWP2000)",
+                        headerLabel = header.headerHex ?: "8110F1",
+                        batteryVoltage = batteryVoltage,
+                        ecuResponding = true,
+                        supportedPids = emptySet(),
+                        diagnosticHintFa = "ECU با پروتکل KWP2000 فیزیکی (${header.headerHex}) پاسخ داد. برای خطاها از دستور 1800FF00 و پاک‌سازی 14FF00 استفاده می‌شود."
+                    )
+                }
+            }
+        }
+
+        val hint = buildNoResponseHint(suspectedV21, batteryVoltage)
+        return ElmInitInfo(
+            adapterInfo = adapterInfo,
+            protocolLabel = lastProtocolLabel,
+            headerLabel = lastHeaderLabel,
+            batteryVoltage = batteryVoltage,
+            ecuResponding = false,
+            supportedPids = emptySet(),
+            diagnosticHintFa = hint
+        )
+    }
+
+    private fun buildCandidateList(
+        preferredProtocol: ElmProtocol,
+        preferredHeader: ElmHeaderProfile,
+        forceAutoScan: Boolean
+    ): List<ProbeCandidate> {
+        val defaults = listOf(
+            ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.OBD_KWP),
+            ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_10),
+            ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_11),
+            ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_7A),
+            ProbeCandidate(ElmProtocol.KWP_5BAUD, ElmHeaderProfile.OBD_KWP),
+            ProbeCandidate(ElmProtocol.ISO_9141, ElmHeaderProfile.ISO_9141_68),
+            ProbeCandidate(ElmProtocol.AUTO, ElmHeaderProfile.OBD_KWP),
+            ProbeCandidate(ElmProtocol.CAN_11BIT_500, ElmHeaderProfile.OBD_KWP)
+        )
+
+        val list = LinkedHashSet<ProbeCandidate>()
+        if (preferredProtocol != ElmProtocol.AUTO || preferredHeader != ElmHeaderProfile.AUTO) {
+            val h = if (preferredHeader == ElmHeaderProfile.AUTO) ElmHeaderProfile.OBD_KWP else preferredHeader
+            val p = if (preferredProtocol == ElmProtocol.AUTO) ElmProtocol.KWP_FAST else preferredProtocol
+            list.add(ProbeCandidate(p, h))
+        }
+
+        if (forceAutoScan || preferredProtocol == ElmProtocol.AUTO || preferredHeader == ElmHeaderProfile.AUTO) {
+            list.addAll(defaults)
+        } else if (preferredProtocol == ElmProtocol.KWP_FAST) {
+            // Even when user picked ATSP5 specifically, also test SSAT physical address fallbacks
+            list.add(ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_10))
+            list.add(ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_11))
+            list.add(ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.OBD_KWP))
+        }
+        return list.toList()
+    }
+
+    private fun buildNoResponseHint(suspectedV21: Boolean, batteryVoltage: Float?): String {
+        val parts = mutableListOf<String>()
+        parts.add("آداپتور ELM327 متصل است اما ECU خودرو (SSAT) پاسخ نداد.")
+        if (suspectedV21) {
+            parts.add("آداپتور شما نسخه v2.1 یا کلون است؛ بسیاری از مدل‌های v2.1 از KWP2000 Fast Init (SSAT) پشتیبانی نمی‌کنند (نسخه v1.5 با چیپ PIC18F25K80 توصیه می‌شود).")
+        }
+        if (batteryVoltage != null && batteryVoltage < 11.8f) {
+            parts.add("ولتاژ باتری پایین است (${String.format("%.1f", batteryVoltage)}V).")
+        }
+        parts.add("مطمئن شوید سوئیچ روی ON است، پایه ۷ (K-Line) در پورت OBD سالم است و از دکمه «تشخیص خودکار ECU» یا ترمینال استفاده کنید.")
+        return parts.joinToString(" ")
+    }
+
+    private fun formatRespForLog(raw: String): String {
+        if (raw.isBlank()) return "(پاسخ خالی / تایم‌اوت)"
+        val neg = ObdProtocolParser.describeNegativeResponse(raw)
+        return neg ?: raw
+    }
+
+    suspend fun sendCommand(command: String, timeoutMs: Long = 3200L): Result<String> =
         withContext(Dispatchers.IO) {
             commandMutex.withLock {
                 if (!isTransportOpen) {
