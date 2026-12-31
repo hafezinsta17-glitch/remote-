@@ -150,3 +150,11 @@ data class KwpDecodedParam(
     val health: ParamHealth = ParamHealth.UNKNOWN
 )
 
+data class Kwp2101HistoryEntry(
+    val pollCount: Int,
+    val timestamp: String,
+    val batteryVoltageAtrv: Float?,
+    val bytes: List<Int>
+)
+
+

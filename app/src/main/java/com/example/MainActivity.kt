@@ -1,12 +1,20 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,7 +94,7 @@ fun KeylessCarApp(
     diagViewModel: DiagViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
+    val activity = remember(context) { context.findFragmentActivity() }
     val navController = rememberNavController()
 
     val carState by viewModel.carState.collectAsStateWithLifecycle()
@@ -122,10 +130,31 @@ fun KeylessCarApp(
         viewModel.onSmsReadPermissionsResult(readGranted)
     }
 
+    var btPermissionRequestedAtMs by remember { mutableStateOf(0L) }
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        diagViewModel.onBluetoothPermissionsResult(granted)
+        if (granted) {
+            diagViewModel.onBluetoothPermissionsResult(granted = true)
+            return@rememberLauncherForActivityResult
+        }
+        val elapsedMs = System.currentTimeMillis() - btPermissionRequestedAtMs
+        val act = activity
+        val canShowRationale = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            act != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.BLUETOOTH_CONNECT)
+        // If Android returned false almost instantaneously with rationale=false, the OS suppressed
+        // the permission dialog (permanently denied). Route directly to App Details Settings.
+        val suppressedBySystem = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !canShowRationale &&
+            elapsedMs in 0..500L
+        diagViewModel.onBluetoothPermissionsResult(
+            granted = false,
+            suppressedBySystem = suppressedBySystem
+        )
+        if (suppressedBySystem) {
+            openAppPermissionSettings(context)
+        }
     }
 
     fun isActivityReadyForPrompt(): Boolean =
@@ -196,8 +225,15 @@ fun KeylessCarApp(
                 }
                 DiagEvent.RequestBluetoothPermissions -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        if (isActivityReadyForPrompt()) {
+                        val alreadyGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.BLUETOOTH_CONNECT
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (alreadyGranted) {
+                            diagViewModel.onBluetoothPermissionsResult(granted = true)
+                        } else if (isActivityReadyForPrompt()) {
                             try {
+                                btPermissionRequestedAtMs = System.currentTimeMillis()
                                 btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                             } catch (_: Exception) {
                                 diagViewModel.onBluetoothPermissionLaunchFailed()
@@ -206,8 +242,11 @@ fun KeylessCarApp(
                             diagViewModel.onBluetoothPermissionLaunchFailed()
                         }
                     } else {
-                        diagViewModel.onBluetoothPermissionsResult(true)
+                        diagViewModel.onBluetoothPermissionsResult(granted = true)
                     }
+                }
+                DiagEvent.OpenAppSettings -> {
+                    openAppPermissionSettings(context)
                 }
             }
         }
@@ -373,3 +412,21 @@ fun KeylessCarApp(
         }
     }
 }
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext?.findFragmentActivity()
+    else -> null
+}
+
+private fun openAppPermissionSettings(context: Context) {
+    try {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+    }
+}
+

@@ -308,4 +308,32 @@ class ObdProtocolParserTest {
         assertTrue(ObdProtocolParser.decodeKwp2101Parameters(emptyList()).isEmpty())
         assertEquals(1, ObdProtocolParser.decodeKwp2101Parameters(listOf(0x84)).size)
     }
+
+    @Test
+    fun formatKwpChangingBytesReport_identifiesOnlyVariableBytes() {
+        val f1 = com.example.model.Kwp2101HistoryEntry(
+            pollCount = 1,
+            timestamp = "14:34:34",
+            batteryVoltageAtrv = 13.2f,
+            bytes = listOf(132, 189, 73, 170, 104, 146, 21, 0, 0, 22, 70, 76, 1)
+        )
+        val f2 = com.example.model.Kwp2101HistoryEntry(
+            pollCount = 2,
+            timestamp = "14:35:08",
+            batteryVoltageAtrv = 13.1f,
+            bytes = listOf(133, 189, 71, 173, 103, 147, 21, 0, 0, 22, 71, 74, 1)
+        )
+        val changed = ObdProtocolParser.getKwpChangingIndices(listOf(f1, f2))
+        assertTrue(changed.containsAll(listOf(0, 2, 3, 4, 5, 10, 11)))
+        assertFalse(changed.contains(1)) // constant 189 (0xBD)
+        assertFalse(changed.contains(6)) // constant 21
+
+        val report = ObdProtocolParser.formatKwpChangingBytesReport("I4A11120----KH-H43M-1-12", listOf(f1, f2))
+        assertTrue(report.contains("ECU: I4A11120----KH-H43M-1-12"))
+        assertTrue(report.contains("d[00]: 132..133"))
+        assertTrue(report.contains("LE16[02..03]:"))
+        assertTrue(report.contains("ATRV=13.2V"))
+        assertTrue(report.contains("[Latest full 2101 hex (13B)]"))
+        assertFalse(report.contains("d[01]:"))
+    }
 }

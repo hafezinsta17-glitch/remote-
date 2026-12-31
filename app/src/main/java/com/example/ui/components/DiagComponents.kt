@@ -28,11 +28,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -338,6 +340,7 @@ fun ElmConnectionCard(
     onSelectDevice: (String) -> Unit,
     onRefreshBluetooth: () -> Unit,
     onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onWifiHostChange: (String) -> Unit,
     onWifiPortChange: (String) -> Unit,
     onConnect: () -> Unit,
@@ -519,28 +522,53 @@ fun ElmConnectionCard(
                             color = AmberContainer.copy(alpha = 0.65f),
                             border = BorderStroke(1.dp, AmberFlasher.copy(alpha = 0.45f))
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "برای لیست آداپتورهای ELM327 مجوز بلوتوث لازم است.",
+                                    text = "برای لیست آداپتورهای ELM327 مجوز بلوتوث (دستگاه‌های نزدیک) لازم است. اگر پنجره مجوز باز نشد، آن را از تنظیمات برنامه فعال کنید.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = IceWhite,
-                                    modifier = Modifier.weight(1f)
+                                    color = IceWhite
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                OutlinedButton(
-                                    onClick = onRequestPermission,
-                                    border = BorderStroke(1.dp, AmberFlasher),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("diag_bt_permission_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("دادن مجوز", color = AmberFlasher)
+                                    Button(
+                                        onClick = onRequestPermission,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = AmberFlasher,
+                                            contentColor = CockpitObsidian
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("diag_bt_permission_button")
+                                    ) {
+                                        Text("دادن مجوز", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenAppSettings,
+                                        border = BorderStroke(1.dp, AmberFlasher.copy(alpha = 0.8f)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("diag_bt_settings_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Settings,
+                                            contentDescription = "تنظیمات مجوز برنامه",
+                                            tint = AmberFlasher,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("تنظیمات", color = AmberFlasher, maxLines = 1)
+                                    }
                                 }
                             }
                         }
@@ -1144,6 +1172,9 @@ fun Kwp2101LivePanel(
     snapshot: Kwp2101Snapshot,
     onlyChanged: Boolean,
     onToggleOnlyChanged: (Boolean) -> Unit,
+    historyFrameCount: Int = 1,
+    sessionChangedCount: Int = 0,
+    onCopyChangingBytes: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val changedIndices = snapshot.bytes.indices.filter { idx ->
@@ -1180,7 +1211,7 @@ fun Kwp2101LivePanel(
                         color = ElectricCyan
                     )
                     Text(
-                        text = "${snapshot.bytes.size} بایت داده • ${changedIndices.size} بایت متغیر",
+                        text = "${snapshot.bytes.size} بایت • ${changedIndices.size} تغییر اخیر • $sessionChangedCount متغیر در $historyFrameCount فریم",
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateSilver
                     )
@@ -1203,11 +1234,31 @@ fun Kwp2101LivePanel(
                 }
             }
 
-            Text(
-                text = "این نسخه SSAT از PIDهای استاندارد OBD-II (01xx) پشتیبانی نمی‌کند و اطلاعات زنده را در بلاک خام 2101 ارسال می‌کند. بایت‌های متغیر با رنگ کهربایی مشخص شده‌اند تا بدون فرمول حدسی قابل بررسی باشند.",
-                style = MaterialTheme.typography.bodySmall,
-                color = SlateSilver
-            )
+            if (onCopyChangingBytes != null) {
+                OutlinedButton(
+                    onClick = onCopyChangingBytes,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("diag_kwp_panel_copy_changing_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AmberFlasher.copy(alpha = 0.8f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "کپی لاگ بایت‌های متغیر 2101",
+                        tint = AmberFlasher,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "کپی لاگ بایت‌های متغیر ($sessionChangedCount بایت / $historyFrameCount فریم)",
+                        color = AmberFlasher,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(

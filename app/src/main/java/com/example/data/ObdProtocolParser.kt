@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.DtcCode
 import com.example.model.DtcSeverity
+import com.example.model.Kwp2101HistoryEntry
 import com.example.model.KwpConfidence
 import com.example.model.KwpDecodedParam
 import com.example.model.MilStatus
@@ -461,6 +462,108 @@ object ObdProtocolParser {
         byKey["iat"]?.let { parts.add("IAT~${it.formattedValue}°C") }
         byKey["airflow"]?.let { parts.add("MAF~${it.formattedValue}g/s") }
         return parts.joinToString(" | ")
+    }
+
+    /**
+     * Returns byte indices whose value changed at least once across [history].
+     */
+    fun getKwpChangingIndices(history: List<Kwp2101HistoryEntry>): List<Int> {
+        if (history.size < 2) return emptyList()
+        val maxLen = history.maxOfOrNull { it.bytes.size } ?: return emptyList()
+        val changed = ArrayList<Int>()
+        for (idx in 0 until maxLen) {
+            var first: Int? = null
+            var varies = false
+            for (entry in history) {
+                val v = entry.bytes.getOrNull(idx) ?: continue
+                if (first == null) {
+                    first = v
+                } else if (v != first) {
+                    varies = true
+                    break
+                }
+            }
+            if (varies) changed.add(idx)
+        }
+        return changed
+    }
+
+    /**
+     * Formats a compact diagnostic report of all changing raw `21 01` bytes across [history]
+     * for offline parameter calibration and reverse-engineering.
+     */
+    fun formatKwpChangingBytesReport(
+        ecuId: String?,
+        history: List<Kwp2101HistoryEntry>
+    ): String {
+        if (history.isEmpty()) return ""
+        val latest = history.last()
+        val changing = getKwpChangingIndices(history)
+        val sb = StringBuilder()
+
+        sb.appendLine("=== KeyLess SSAT 2101 Changing Bytes Log ===")
+        sb.append("ECU: ${ecuId?.takeIf { it.isNotBlank() } ?: "Unknown"}")
+        sb.append(" | Frames: ${history.size}")
+        sb.appendLine(" | Changing: ${changing.size}/${latest.bytes.size}")
+
+        if (history.size < 2 || changing.isEmpty()) {
+            sb.appendLine("Note: No byte variation detected across recorded frames yet. Keep live polling on while revving or warming up.")
+        } else {
+            sb.appendLine()
+            sb.appendLine("[Summary: min..max | values]")
+            for (idx in changing) {
+                val vals = history.mapNotNull { it.bytes.getOrNull(idx) }
+                val minV = vals.minOrNull() ?: continue
+                val maxV = vals.maxOrNull() ?: continue
+                val preview = vals.takeLast(12).joinToString(",")
+                sb.appendLine(
+                    String.format(
+                        Locale.US,
+                        "d[%02d]: %3d..%3d (0x%02X..0x%02X) | %s",
+                        idx, minV, maxV, minV, maxV, preview
+                    )
+                )
+            }
+
+            // Include aligned LE16 summaries for consecutive changing byte pairs (useful for RPM/MAF/inj/cyl)
+            val pairStarts = changing.filter { idx -> (idx + 1) in changing }
+            if (pairStarts.isNotEmpty()) {
+                sb.appendLine()
+                sb.appendLine("[LE16 pairs among changing bytes]")
+                for (idx in pairStarts) {
+                    val vals = history.mapNotNull { entry ->
+                        if (idx + 1 < entry.bytes.size) entry.bytes[idx] or (entry.bytes[idx + 1] shl 8) else null
+                    }
+                    if (vals.isNotEmpty()) {
+                        val minW = vals.minOrNull()!!
+                        val maxW = vals.maxOrNull()!!
+                        val preview = vals.takeLast(10).joinToString(",")
+                        sb.appendLine(
+                            String.format(
+                                Locale.US,
+                                "LE16[%02d..%02d]: %d..%d | %s",
+                                idx, idx + 1, minW, maxW, preview
+                            )
+                        )
+                    }
+                }
+            }
+
+            sb.appendLine()
+            sb.appendLine("[Frames - changing bytes only]")
+            history.takeLast(25).forEach { entry ->
+                val vStr = entry.batteryVoltageAtrv?.let { String.format(Locale.US, " ATRV=%.1fV", it) }.orEmpty()
+                val body = changing.mapNotNull { idx ->
+                    entry.bytes.getOrNull(idx)?.let { v -> "d[$idx]=$v" }
+                }.joinToString(" ")
+                sb.appendLine("#${entry.pollCount} ${entry.timestamp}$vStr: $body")
+            }
+        }
+
+        sb.appendLine()
+        sb.appendLine("[Latest full 2101 hex (${latest.bytes.size}B)]")
+        sb.appendLine(latest.bytes.joinToString(" ") { String.format(Locale.US, "%02X", it) })
+        return sb.toString().trim()
     }
 
     fun parseVoltage(raw: String): Float? {

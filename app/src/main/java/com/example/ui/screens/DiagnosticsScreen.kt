@@ -64,10 +64,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,11 +130,22 @@ fun DiagnosticsScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by diagViewModel.uiState.collectAsStateWithLifecycle()
     var showClearDialog by remember { mutableStateOf(false) }
     var customCommand by remember { mutableStateOf("") }
     var kwpOnlyChanged by remember { mutableStateOf(false) }
     var showRawKwpBytes by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                diagViewModel.refreshBluetoothState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val copyLogsToClipboard: () -> Unit = {
         val text = diagViewModel.formatLogsForCopy()
@@ -138,6 +153,15 @@ fun DiagnosticsScreen(
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             clipboard?.setPrimaryClip(ClipData.newPlainText("KeyLess ELM327 Log", text))
             diagViewModel.notifyLogsCopied()
+        }
+    }
+
+    val copyKwpChangingBytes: () -> Unit = {
+        val text = diagViewModel.formatKwpChangingBytesForCopy()
+        if (text.isNotBlank()) {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("KeyLess SSAT 2101 Changing Bytes", text))
+            diagViewModel.notifyKwpChangingBytesCopied()
         }
     }
 
@@ -176,6 +200,7 @@ fun DiagnosticsScreen(
                         onSelectDevice = diagViewModel::selectBluetoothDevice,
                         onRefreshBluetooth = diagViewModel::refreshBluetoothState,
                         onRequestPermission = diagViewModel::requestBluetoothPermissions,
+                        onOpenAppSettings = diagViewModel::openAppSettings,
                         onWifiHostChange = diagViewModel::updateWifiHost,
                         onWifiPortChange = diagViewModel::updateWifiPort,
                         onConnect = diagViewModel::connect,
@@ -261,40 +286,76 @@ fun DiagnosticsScreen(
                                     byteCount = snapshot.bytes.size
                                 )
                             }
-                            item(key = "kwp_raw_toggle") {
-                                OutlinedButton(
-                                    onClick = { showRawKwpBytes = !showRawKwpBytes },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("diag_kwp_toggle_raw_button"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, if (showRawKwpBytes) ElectricCyan else CockpitOutline)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Terminal,
-                                        contentDescription = null,
-                                        tint = if (showRawKwpBytes) ElectricCyan else SlateSilver,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (showRawKwpBytes) {
-                                            "مخفی کردن بایت‌های خام 2101 (${snapshot.bytes.size})"
-                                        } else {
-                                            "نمایش بایت‌های خام 2101 (${snapshot.bytes.size})"
-                                        },
-                                        color = if (showRawKwpBytes) ElectricCyan else SlateSilver,
-                                        maxLines = 1
-                                    )
+                            item(key = "kwp_raw_actions") {
+                                val sessionChangedCount = remember(state.kwp2101History) {
+                                    ObdProtocolParser.getKwpChangingIndices(state.kwp2101History).size
+                                }
+                                val historyFrameCount = state.kwp2101History.size.coerceAtLeast(1)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = copyKwpChangingBytes,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("diag_kwp_copy_changing_button"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, AmberFlasher.copy(alpha = 0.8f))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "کپی لاگ بایت‌های متغیر 2101",
+                                            tint = AmberFlasher,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "کپی لاگ بایت‌های متغیر ($sessionChangedCount بایت / $historyFrameCount فریم)",
+                                            color = AmberFlasher,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { showRawKwpBytes = !showRawKwpBytes },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("diag_kwp_toggle_raw_button"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, if (showRawKwpBytes) ElectricCyan else CockpitOutline)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Terminal,
+                                            contentDescription = null,
+                                            tint = if (showRawKwpBytes) ElectricCyan else SlateSilver,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (showRawKwpBytes) {
+                                                "مخفی کردن بایت‌های خام 2101 (${snapshot.bytes.size})"
+                                            } else {
+                                                "نمایش بایت‌های خام 2101 (${snapshot.bytes.size})"
+                                            },
+                                            color = if (showRawKwpBytes) ElectricCyan else SlateSilver,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                             if (showRawKwpBytes) {
                                 item(key = "kwp_2101_panel") {
+                                    val sessionChangedCount = remember(state.kwp2101History) {
+                                        ObdProtocolParser.getKwpChangingIndices(state.kwp2101History).size
+                                    }
                                     Kwp2101LivePanel(
                                         snapshot = snapshot,
                                         onlyChanged = kwpOnlyChanged,
-                                        onToggleOnlyChanged = { kwpOnlyChanged = it }
+                                        onToggleOnlyChanged = { kwpOnlyChanged = it },
+                                        historyFrameCount = state.kwp2101History.size.coerceAtLeast(1),
+                                        sessionChangedCount = sessionChangedCount,
+                                        onCopyChangingBytes = copyKwpChangingBytes
                                     )
                                 }
                             }
@@ -354,6 +415,36 @@ fun DiagnosticsScreen(
                                     } else {
                                         Spacer(modifier = Modifier.weight(1f))
                                     }
+                                }
+                            }
+                        }
+                        if (state.kwp2101History.isNotEmpty() && !(state.kwp2101Active && state.kwp2101Snapshot != null)) {
+                            item(key = "kwp_saved_history_copy") {
+                                val savedChanged = remember(state.kwp2101History) {
+                                    ObdProtocolParser.getKwpChangingIndices(state.kwp2101History).size
+                                }
+                                OutlinedButton(
+                                    onClick = copyKwpChangingBytes,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("diag_kwp_copy_saved_changing_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, AmberFlasher.copy(alpha = 0.8f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "کپی لاگ بایت‌های متغیر ذخیره‌شده",
+                                        tint = AmberFlasher,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "کپی لاگ بایت‌های متغیر ذخیره‌شده ($savedChanged بایت / ${state.kwp2101History.size} فریم)",
+                                        color = AmberFlasher,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }

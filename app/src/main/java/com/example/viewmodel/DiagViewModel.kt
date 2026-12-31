@@ -14,6 +14,7 @@ import com.example.model.ElmConnectionType
 import com.example.model.ElmDeviceItem
 import com.example.model.ElmHeaderProfile
 import com.example.model.ElmProtocol
+import com.example.model.Kwp2101HistoryEntry
 import com.example.model.Kwp2101Snapshot
 import com.example.model.MilStatus
 import com.example.model.SsatParamId
@@ -52,6 +53,7 @@ data class DiagUiState(
     val ecuId: String? = null,
     val kwp2101Active: Boolean = false,
     val kwp2101Snapshot: Kwp2101Snapshot? = null,
+    val kwp2101History: List<Kwp2101HistoryEntry> = emptyList(),
     val ecuDiagnosticHint: String? = null,
     val lastDtcMethodFa: String? = null,
     val liveReadings: Map<SsatParamId, SsatParameterReading> = emptyMap(),
@@ -65,6 +67,7 @@ data class DiagUiState(
 sealed interface DiagEvent {
     data class Toast(val message: String, val isError: Boolean = false) : DiagEvent
     data object RequestBluetoothPermissions : DiagEvent
+    data object OpenAppSettings : DiagEvent
 }
 
 class DiagViewModel(application: Application) : AndroidViewModel(application) {
@@ -113,11 +116,16 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onBluetoothPermissionsResult(granted: Boolean) {
+    fun onBluetoothPermissionsResult(granted: Boolean, suppressedBySystem: Boolean = false) {
         refreshBluetoothState()
         if (!granted) {
             viewModelScope.launch {
-                _events.emit(DiagEvent.Toast("مجوز بلوتوث برای اتصال به آداپتور ELM327 لازم است.", isError = true))
+                val msg = if (suppressedBySystem) {
+                    "مجوز دستگاه‌های نزدیک توسط سیستم مسدود شده است؛ لطفاً از تنظیمات برنامه آن را فعال کنید."
+                } else {
+                    "مجوز بلوتوث برای اتصال به آداپتور ELM327 لازم است."
+                }
+                _events.emit(DiagEvent.Toast(msg, isError = true))
             }
         }
     }
@@ -127,16 +135,23 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _events.emit(
                 DiagEvent.Toast(
-                    "امکان نمایش پنجره مجوز بلوتوث وجود ندارد. مجوز دستگاه‌های نزدیک را از تنظیمات گوشی فعال کنید.",
+                    "امکان نمایش پنجره مجوز بلوتوث وجود ندارد. لطفاً مجوز دستگاه‌های نزدیک را از تنظیمات برنامه فعال کنید.",
                     isError = true
                 )
             )
+            _events.emit(DiagEvent.OpenAppSettings)
         }
     }
 
     fun requestBluetoothPermissions() {
         viewModelScope.launch {
             _events.emit(DiagEvent.RequestBluetoothPermissions)
+        }
+    }
+
+    fun openAppSettings() {
+        viewModelScope.launch {
+            _events.emit(DiagEvent.OpenAppSettings)
         }
     }
 
@@ -334,6 +349,16 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptyMap()
         }
+        val initialHistoryEntry = if (info.initialKwp2101Bytes.isNotEmpty()) {
+            Kwp2101HistoryEntry(
+                pollCount = 1,
+                timestamp = timeFormat.format(Date(now)),
+                batteryVoltageAtrv = info.batteryVoltage,
+                bytes = info.initialKwp2101Bytes
+            )
+        } else {
+            null
+        }
         _uiState.update { state ->
             val withVolt = if (initialVoltReading != null) {
                 state.liveReadings + (SsatParamId.BATTERY_VOLTAGE to initialVoltReading)
@@ -344,6 +369,13 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 withVolt + kwpDecodedReadings
             } else {
                 withVolt
+            }
+            val nextHistory = if (initialHistoryEntry != null) {
+                listOf(initialHistoryEntry)
+            } else if (info.kwp2101Active) {
+                state.kwp2101History
+            } else {
+                emptyList()
             }
             state.copy(
                 connectionState = ElmConnectionState.Connected(
@@ -361,6 +393,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 ecuId = info.ecuId,
                 kwp2101Active = info.kwp2101Active,
                 kwp2101Snapshot = initialSnapshot ?: if (info.kwp2101Active) state.kwp2101Snapshot else null,
+                kwp2101History = nextHistory,
                 liveReadings = updatedReadings,
                 ecuDiagnosticHint = info.diagnosticHintFa
             )
@@ -567,6 +600,12 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             state.connectionState
                         }
+                        val historyEntry = Kwp2101HistoryEntry(
+                            pollCount = count,
+                            timestamp = timeFormat.format(Date(now)),
+                            batteryVoltageAtrv = state.liveReadings[SsatParamId.BATTERY_VOLTAGE]?.value,
+                            bytes = bytes
+                        )
                         state.copy(
                             connectionState = updatedConn,
                             kwp2101Active = true,
@@ -577,7 +616,8 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                                 rawHex = raw,
                                 pollCount = count,
                                 updatedAtMillis = now
-                            )
+                            ),
+                            kwp2101History = (state.kwp2101History + historyEntry).takeLast(KWP_HISTORY_LIMIT)
                         )
                     }
                     if (logRaw) {
@@ -944,6 +984,13 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                                 batteryVoltage = decodedReadings[SsatParamId.BATTERY_VOLTAGE]?.value
                                     ?: state.connectionState.batteryVoltage
                             ) ?: state.connectionState
+                            val nextCount = (prev?.pollCount ?: 0) + 1
+                            val historyEntry = Kwp2101HistoryEntry(
+                                pollCount = nextCount,
+                                timestamp = timeFormat.format(Date(now)),
+                                batteryVoltageAtrv = state.liveReadings[SsatParamId.BATTERY_VOLTAGE]?.value,
+                                bytes = bytes
+                            )
                             state.copy(
                                 kwp2101Active = true,
                                 connectionState = conn,
@@ -952,9 +999,10 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                                     bytes = bytes,
                                     previousBytes = prev?.bytes ?: emptyList(),
                                     rawHex = response,
-                                    pollCount = (prev?.pollCount ?: 0) + 1,
+                                    pollCount = nextCount,
                                     updatedAtMillis = now
-                                )
+                                ),
+                                kwp2101History = (state.kwp2101History + historyEntry).takeLast(KWP_HISTORY_LIMIT)
                             )
                         }
                         val summary = ObdProtocolParser.formatKwp2101Summary(bytes)
@@ -999,10 +1047,40 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         return sb.toString().trim()
     }
 
+    fun formatKwpChangingBytesForCopy(): String {
+        val state = _uiState.value
+        val history = state.kwp2101History.ifEmpty {
+            state.kwp2101Snapshot?.let { snap ->
+                listOf(
+                    Kwp2101HistoryEntry(
+                        pollCount = snap.pollCount,
+                        timestamp = timeFormat.format(Date(snap.updatedAtMillis)),
+                        batteryVoltageAtrv = state.liveReadings[SsatParamId.BATTERY_VOLTAGE]?.value,
+                        bytes = snap.bytes
+                    )
+                )
+            }.orEmpty()
+        }
+        return ObdProtocolParser.formatKwpChangingBytesReport(
+            ecuId = state.ecuId,
+            history = history
+        )
+    }
+
+    fun notifyKwpChangingBytesCopied() {
+        viewModelScope.launch {
+            _events.emit(DiagEvent.Toast("لاگ بایت‌های متغیر 2101 کپی شد."))
+        }
+    }
+
     fun notifyLogsCopied() {
         viewModelScope.launch {
             _events.emit(DiagEvent.Toast("لاگ ترمینال برای عیب‌یابی کپی شد."))
         }
+    }
+
+    companion object {
+        private const val KWP_HISTORY_LIMIT = 60
     }
 
     private fun appendLog(command: String, response: String, isError: Boolean) {
