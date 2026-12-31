@@ -25,7 +25,9 @@ object ObdProtocolParser {
     )
 
     fun isErrorResponse(raw: String): Boolean {
-        val cleaned = raw.uppercase(Locale.US).trim()
+        val cleaned = raw.uppercase(Locale.US)
+            .replace(Regex("BUS\\s*INIT\\s*:\\s*\\.{0,3}\\s*OK"), " ")
+            .trim()
         if (cleaned.isEmpty()) return true
         if (isNegativeResponse(cleaned)) return true
         return ERROR_TOKENS.any { token ->
@@ -71,7 +73,11 @@ object ObdProtocolParser {
     fun isPositiveStartSession(raw: String): Boolean {
         if (isErrorResponse(raw)) return false
         val payload = stripKwpFrame(raw)
-        return payload.startsWith("5081") || payload.startsWith("50")
+        if (payload.startsWith("5081") || payload.startsWith("50")) return true
+        // Fallback if K-Line wake-up produced a leading garbage byte before "82 F1 11 50 81"
+        val hex = normalizeHex(raw)
+        return Regex("82F1[0-9A-F]{2}5081").containsMatchIn(hex) ||
+            Regex("83F1[0-9A-F]{2}5081").containsMatchIn(hex)
     }
 
     fun isPositiveEcuResponse(raw: String): Boolean {
@@ -84,21 +90,30 @@ object ObdProtocolParser {
         // 41 (Mode 01), 43/47 (DTC), 44 (Clear), 50 (StartSession),
         // 57/58 (KWP DTC), 54 (KWP Clear), 5A (ReadEcuId), 61 (Mode 21), 7E (TesterPresent), C1 (StartComm)
         return first in setOf("41", "43", "44", "47", "50", "54", "57", "58", "5A", "61", "7E", "C1") ||
-            hex.contains("4100") || hex.contains("410C") || hex.contains("4105")
+            hex.contains("4100") || hex.contains("410C") || hex.contains("4105") ||
+            isPositiveStartSession(cleaned)
     }
 
     fun normalizeHex(raw: String): String {
-        val upper = raw
+        val cleaned = raw
             .replace("\r", " ")
             .replace("\n", " ")
             .replace(">", " ")
-            .replace("SEARCHING...", "", ignoreCase = true)
-            .replace("BUS INIT: OK", "", ignoreCase = true)
-            .replace("BUS INIT: ...OK", "", ignoreCase = true)
             .uppercase(Locale.US)
-        // Strip ISO-15765 frame index prefixes like "0:" "1:" when present
-        val withoutFramePrefix = upper.replace(Regex("(^|\\s)[0-9A-F]:"), " ")
-        val rawHex = withoutFramePrefix.filter { it in '0'..'9' || it in 'A'..'F' }
+            .replace(Regex("SEARCHING\\.{0,3}"), " ")
+            .replace(Regex("BUS\\s*INIT\\s*:\\s*\\.{0,3}\\s*OK"), " ")
+            .replace(Regex("(^|\\s)[0-9A-F]:"), " ")
+            .replace(Regex("\\bOK\\b"), " ")
+        // Keep only pure hexadecimal tokens so words like "BUS", "INIT:", "AUTO", "ELM327"
+        // never inject stray 'A'-'F' nibbles before the KWP2000 format byte.
+        val rawHex = cleaned
+            .split(Regex("\\s+"))
+            .filter { token ->
+                token.isNotEmpty() &&
+                    token.length % 2 == 0 &&
+                    token.all { ch -> ch in '0'..'9' || ch in 'A'..'F' }
+            }
+            .joinToString("")
         // Strip leading KWP2000 "7F xx 78" ResponsePending preface only if a real reply follows it
         val stripped = rawHex.replace(Regex("^(7F[0-9A-F]{2}78)+"), "")
         return if (stripped.isNotEmpty()) stripped else rawHex

@@ -152,12 +152,16 @@ class Elm327Client {
                 macAddress
             }
             onStep("در حال برقراری اتصال RFCOMM با $deviceLabel...")
+            try {
+                adapter.cancelDiscovery()
+            } catch (_: Exception) {
+            }
 
-            val socket = createRfcommSocketWithFallback(device)
-            socket.connect()
+            val socket = connectRfcommWithFallback(device)
             bluetoothSocket = socket
             inputStream = socket.inputStream
             outputStream = socket.outputStream
+            onLog("CONNECT", "RFCOMM connected to $deviceLabel ($macAddress)", false)
 
             val initInfo = runInitAndProbe(protocol, headerProfile, onStep, onLog)
             Result.success(initInfo)
@@ -389,23 +393,44 @@ class Elm327Client {
             if (isPhysicalKwp) {
                 // Enable KWP2000 headers + spacing so multi-byte frames (2101, 1A80, 1800FF00)
                 // match exact proven framing (e.g. "82 F1 11 50 81 55")
-                sendRawInternal("ATH1", timeoutMs = 1000L)
-                sendRawInternal("ATS1", timeoutMs = 1000L)
+                sendAndLogAt("ATH1", onLog)
+                sendAndLogAt("ATS1", onLog)
 
-                // Direct 1081 StartDiagnosticSession triggers automatic KWP Fast Init on ELM327
-                var startSess = sendRawInternal("1081", timeoutMs = 3500L)
+                // Step 1: Direct 1081 StartDiagnosticSession (triggers auto KWP Fast Init on ELM327)
+                var startSess = sendRawInternal("1081", timeoutMs = 4000L)
                 var sessOk = ObdProtocolParser.isPositiveStartSession(startSess)
                 onLog("1081 [$stepLabel]", formatRespForLog(startSess), !sessOk)
 
-                // Fallback: try explicit ATFI once if direct 1081 didn't wake the ECU
+                // Step 2: Some SSAT/ELM327 v2.1 combinations need an initial K-Line poke (0100) before 1081
                 if (!sessOk && !ObdProtocolParser.isNegativeResponse(startSess)) {
-                    val fiResp = sendRawInternal("ATFI", timeoutMs = 3500L)
+                    val wakeResp = sendRawInternal("0100", timeoutMs = 2800L)
+                    onLog("0100 (wake)", formatRespForLog(wakeResp), ObdProtocolParser.isErrorResponse(wakeResp))
+                    delay(100)
+                    startSess = sendRawInternal("1081", timeoutMs = 3500L)
+                    sessOk = ObdProtocolParser.isPositiveStartSession(startSess)
+                    onLog("1081 (retry)", formatRespForLog(startSess), !sessOk)
+                }
+
+                // Step 3: Explicit ATFI Fast Init fallback
+                if (!sessOk && !ObdProtocolParser.isNegativeResponse(startSess)) {
+                    val fiResp = sendRawInternal("ATFI", timeoutMs = 3800L)
                     onLog("ATFI (${header.shortFa})", fiResp.ifBlank { "(خالی)" }, ObdProtocolParser.isErrorResponse(fiResp))
-                    if (!ObdProtocolParser.isErrorResponse(fiResp)) {
-                        delay(100)
-                        startSess = sendRawInternal("1081", timeoutMs = 2800L)
+                    delay(120)
+                    startSess = sendRawInternal("1081", timeoutMs = 3000L)
+                    sessOk = ObdProtocolParser.isPositiveStartSession(startSess)
+                    onLog("1081 (ATFI)", formatRespForLog(startSess), !sessOk)
+                }
+
+                // Step 4: Manual StartCommunication (81 -> C1) fallback
+                if (!sessOk && !ObdProtocolParser.isNegativeResponse(startSess)) {
+                    val c81 = sendRawInternal("81", timeoutMs = 3200L)
+                    val c81Ok = ObdProtocolParser.stripKwpFrame(c81).startsWith("C1")
+                    onLog("81 (StartComm)", formatRespForLog(c81), !c81Ok)
+                    if (c81Ok) {
+                        delay(80)
+                        startSess = sendRawInternal("1081", timeoutMs = 3000L)
                         sessOk = ObdProtocolParser.isPositiveStartSession(startSess)
-                        onLog("1081", formatRespForLog(startSess), !sessOk)
+                        onLog("1081 (post-81)", formatRespForLog(startSess), !sessOk)
                     }
                 }
 
@@ -645,14 +670,37 @@ class Elm327Client {
         wifiSocket = null
     }
 
-    private fun createRfcommSocketWithFallback(device: BluetoothDevice): BluetoothSocket {
-        return try {
-            device.createRfcommSocketToServiceRecord(SPP_UUID)
-        } catch (_: Exception) {
-            @Suppress("UNCHECKED_CAST")
-            val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-            method.invoke(device, 1) as BluetoothSocket
+    @SuppressLint("MissingPermission")
+    private fun connectRfcommWithFallback(device: BluetoothDevice): BluetoothSocket {
+        val attempts: List<Pair<String, () -> BluetoothSocket>> = listOf(
+            "insecure SPP" to { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            "secure SPP" to { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+            "RFCOMM ch1" to {
+                val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                method.invoke(device, 1) as BluetoothSocket
+            },
+            "insecure RFCOMM ch1" to {
+                val method = device.javaClass.getMethod("createInsecureRfcommSocket", Int::class.javaPrimitiveType)
+                method.invoke(device, 1) as BluetoothSocket
+            }
+        )
+
+        var lastError: Exception? = null
+        for ((_, factory) in attempts) {
+            var socket: BluetoothSocket? = null
+            try {
+                socket = factory()
+                socket.connect()
+                return socket
+            } catch (e: Exception) {
+                lastError = e
+                try {
+                    socket?.close()
+                } catch (_: Exception) {
+                }
+            }
         }
+        throw lastError ?: IOException("اتصال RFCOMM ناموفق بود.")
     }
 
     private fun sendRawInternal(command: String, timeoutMs: Long): String {

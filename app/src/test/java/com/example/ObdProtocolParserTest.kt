@@ -255,5 +255,11 @@ class ObdProtocolParserTest {
         assertEquals(0xBD, bytes[1])
         assertEquals(0x44, bytes[2])
         assertEquals(0x81, bytes.last())
+
+        // Status text prefixes must never inject stray 'A'-'F' nibbles before KWP2000 header
+        assertTrue(ObdProtocolParser.isPositiveStartSession("BUS INIT: ... OK 82 F1 11 50 81 55"))
+        assertTrue(ObdProtocolParser.isPositiveStartSession("BUS INIT:OK\r\n82 F1 11 50 81 55"))
+        assertTrue(ObdProtocolParser.isPositiveStartSession("SEARCHING\r\n82 F1 11 50 81 55"))
+        assertEquals("58011661E1", ObdProtocolParser.stripKwpFrame("BUS INIT: ... OK 85 F1 11 58 01 16 61 E1 38"))
     }
 }
