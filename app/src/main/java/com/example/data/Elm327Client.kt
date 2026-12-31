@@ -42,13 +42,32 @@ class Elm327Client {
             (wifiSocket?.isConnected == true && wifiSocket?.isClosed == false)
 
     fun hasBluetoothPermission(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.BLUETOOTH_CONNECT
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasBluetoothScanPermission(context: Context): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.BLUETOOTH_SCAN
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -56,7 +75,7 @@ class Elm327Client {
         val adapter = getBluetoothAdapter(context) ?: return false
         return try {
             adapter.isEnabled
-        } catch (_: SecurityException) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -67,18 +86,25 @@ class Elm327Client {
         val adapter = getBluetoothAdapter(context) ?: return emptyList()
         return try {
             adapter.bondedDevices
-                ?.map { device ->
-                    ElmDeviceItem(
-                        name = device.name?.takeIf { it.isNotBlank() } ?: "دستگاه بلوتوث ناشناس",
-                        address = device.address
-                    )
+                ?.mapNotNull { device ->
+                    try {
+                        val address = device?.address?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val name = try {
+                            device.name?.takeIf { it.isNotBlank() } ?: "دستگاه بلوتوث ناشناس"
+                        } catch (_: Exception) {
+                            "دستگاه بلوتوث"
+                        }
+                        ElmDeviceItem(name = name, address = address)
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
                 ?.sortedByDescending { item ->
                     val u = item.name.uppercase()
                     u.contains("OBD") || u.contains("ELM") || u.contains("VLINK") || u.contains("SSAT")
                 }
                 .orEmpty()
-        } catch (_: SecurityException) {
+        } catch (_: Exception) {
             emptyList()
         }
     }
@@ -95,19 +121,31 @@ class Elm327Client {
         }
         val adapter = getBluetoothAdapter(context)
             ?: return@withContext Result.failure(IOException("این دستگاه فاقد بلوتوث است."))
-        if (!adapter.isEnabled) {
+        val enabled = try {
+            adapter.isEnabled
+        } catch (_: Exception) {
+            false
+        }
+        if (!enabled) {
             return@withContext Result.failure(IOException("بلوتوث گوشی خاموش است. لطفاً آن را روشن کنید."))
         }
 
         disconnect()
 
         try {
-            try {
-                adapter.cancelDiscovery()
-            } catch (_: SecurityException) {
+            if (hasBluetoothScanPermission(context)) {
+                try {
+                    adapter.cancelDiscovery()
+                } catch (_: Exception) {
+                }
             }
             val device: BluetoothDevice = adapter.getRemoteDevice(macAddress)
-            onStep("در حال برقراری اتصال RFCOMM با ${device.name ?: macAddress}...")
+            val deviceLabel = try {
+                device.name?.takeIf { it.isNotBlank() } ?: macAddress
+            } catch (_: Exception) {
+                macAddress
+            }
+            onStep("در حال برقراری اتصال RFCOMM با $deviceLabel...")
 
             val socket = createRfcommSocketWithFallback(device)
             socket.connect()
@@ -305,8 +343,12 @@ class Elm327Client {
             .trim()
 
     private fun getBluetoothAdapter(context: Context): BluetoothAdapter? {
-        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        return mgr?.adapter
+        return try {
+            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            mgr?.adapter
+        } catch (_: Exception) {
+            null
+        }
     }
 
     companion object {

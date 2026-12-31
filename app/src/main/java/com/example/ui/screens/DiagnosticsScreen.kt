@@ -1,11 +1,6 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,7 +61,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +68,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -109,7 +102,6 @@ import com.example.ui.theme.IceWhite
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateSilver
-import com.example.viewmodel.DiagEvent
 import com.example.viewmodel.DiagUiState
 import com.example.viewmodel.DiagViewModel
 
@@ -124,39 +116,9 @@ fun DiagnosticsScreen(
 ) {
     BackHandler { onBack() }
 
-    val context = LocalContext.current
     val state by diagViewModel.uiState.collectAsStateWithLifecycle()
     var showClearDialog by remember { mutableStateOf(false) }
     var customCommand by remember { mutableStateOf("") }
-
-    val btPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val granted = results.values.all { it }
-        diagViewModel.onBluetoothPermissionsResult(granted)
-    }
-
-    LaunchedEffect(Unit) {
-        diagViewModel.events.collect { event ->
-            when (event) {
-                is DiagEvent.Toast -> {
-                    Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
-                }
-                DiagEvent.RequestBluetoothPermissions -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        btPermissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.BLUETOOTH_CONNECT,
-                                Manifest.permission.BLUETOOTH_SCAN
-                            )
-                        )
-                    } else {
-                        diagViewModel.onBluetoothPermissionsResult(true)
-                    }
-                }
-            }
-        }
-    }
 
     val isConnected = state.connectionState is ElmConnectionState.Connected
 

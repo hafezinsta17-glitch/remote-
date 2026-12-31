@@ -11,17 +11,25 @@ import com.example.model.GpsTrackPoint
 object VehicleSmsReader {
 
     fun hasReadSmsPermission(context: Context): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_SMS
-        ) == PackageManager.PERMISSION_GRANTED
+        return try {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun hasReceiveSmsPermission(context: Context): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECEIVE_SMS
-        ) == PackageManager.PERMISSION_GRANTED
+        return try {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECEIVE_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun readInboxCoordinates(
@@ -57,9 +65,21 @@ object VehicleSmsReader {
 
                 while (cursor.moveToNext() && scanned < maxMessagesToScan) {
                     scanned++
-                    val address = if (idxAddress >= 0) cursor.getString(idxAddress).orEmpty() else ""
-                    val body = if (idxBody >= 0) cursor.getString(idxBody).orEmpty() else ""
-                    val dateMs = if (idxDate >= 0) cursor.getLong(idxDate) else System.currentTimeMillis()
+                    val address = try {
+                        if (idxAddress >= 0) cursor.getString(idxAddress).orEmpty() else ""
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    val body = try {
+                        if (idxBody >= 0) cursor.getString(idxBody).orEmpty() else ""
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    val dateMs = try {
+                        if (idxDate >= 0) cursor.getLong(idxDate) else System.currentTimeMillis()
+                    } catch (_: Exception) {
+                        System.currentTimeMillis()
+                    }
 
                     if (shouldFilter && !GpsSmsParser.phoneNumbersMatch(address, carPhoneNumber)) {
                         continue
@@ -87,36 +107,41 @@ object VehicleSmsReader {
         carPhoneNumber: String,
         filterByCarPhone: Boolean = true
     ): List<GpsTrackPoint> {
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return emptyList()
-        val smsMessages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return emptyList()
-        if (smsMessages.isEmpty()) return emptyList()
+        return try {
+            if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return emptyList()
+            val smsMessages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return emptyList()
+            if (smsMessages.isEmpty()) return emptyList()
 
-        // Group multipart SMS chunks by originating sender
-        val grouped = linkedMapOf<String, Pair<StringBuilder, Long>>()
-        for (msg in smsMessages) {
-            val sender = msg.originatingAddress.orEmpty()
-            val body = msg.messageBody.orEmpty()
-            val ts = msg.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-            val entry = grouped.getOrPut(sender) { StringBuilder() to ts }
-            entry.first.append(body)
-        }
+            // Group multipart SMS chunks by originating sender
+            val grouped = linkedMapOf<String, Pair<StringBuilder, Long>>()
+            for (msg in smsMessages) {
+                if (msg == null) continue
+                val sender = msg.originatingAddress.orEmpty()
+                val body = msg.messageBody.orEmpty()
+                val ts = msg.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                val entry = grouped.getOrPut(sender) { StringBuilder() to ts }
+                entry.first.append(body)
+            }
 
-        val shouldFilter = filterByCarPhone && carPhoneNumber.isNotBlank()
-        val parsedPoints = mutableListOf<GpsTrackPoint>()
-        for ((sender, content) in grouped) {
-            if (shouldFilter && !GpsSmsParser.phoneNumbersMatch(sender, carPhoneNumber)) {
-                continue
+            val shouldFilter = filterByCarPhone && carPhoneNumber.isNotBlank()
+            val parsedPoints = mutableListOf<GpsTrackPoint>()
+            for ((sender, content) in grouped) {
+                if (shouldFilter && !GpsSmsParser.phoneNumbersMatch(sender, carPhoneNumber)) {
+                    continue
+                }
+                val parsed = GpsSmsParser.parse(
+                    rawMessage = content.first.toString(),
+                    senderPhone = sender,
+                    timestampMillis = content.second,
+                    sourceLabel = "دریافت زنده پیامک"
+                )
+                if (parsed != null) {
+                    parsedPoints.add(parsed)
+                }
             }
-            val parsed = GpsSmsParser.parse(
-                rawMessage = content.first.toString(),
-                senderPhone = sender,
-                timestampMillis = content.second,
-                sourceLabel = "دریافت زنده پیامک"
-            )
-            if (parsed != null) {
-                parsedPoints.add(parsed)
-            }
+            parsedPoints
+        } catch (_: Exception) {
+            emptyList()
         }
-        return parsedPoints
     }
 }

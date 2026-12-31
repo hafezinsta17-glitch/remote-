@@ -84,27 +84,31 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
-    private val _events = MutableSharedFlow<KeylessUiEvent>()
+    private val _events = MutableSharedFlow<KeylessUiEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
     private var flasherJob: Job? = null
     private var smsReceiverRegistered = false
+    private var pendingSmsAction: CarActionType? = null
 
     private val liveSmsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent == null) return
-            val incoming = VehicleSmsReader.parseIncomingBroadcast(
-                intent = intent,
-                carPhoneNumber = settings.value.carPhoneNumber,
-                filterByCarPhone = _filterTrackerByCarPhone.value
-            )
-            if (incoming.isNotEmpty()) {
-                viewModelScope.launch {
-                    mergeAndSavePoints(incoming)
-                    _events.emit(
-                        KeylessUiEvent.ShowMessage("موقعیت جدید خودرو از پیامک ورودی دریافت شد")
-                    )
+            try {
+                val incoming = VehicleSmsReader.parseIncomingBroadcast(
+                    intent = intent,
+                    carPhoneNumber = settings.value.carPhoneNumber,
+                    filterByCarPhone = _filterTrackerByCarPhone.value
+                )
+                if (incoming.isNotEmpty()) {
+                    viewModelScope.launch {
+                        mergeAndSavePoints(incoming)
+                        _events.emit(
+                            KeylessUiEvent.ShowMessage("موقعیت جدید خودرو از پیامک ورودی دریافت شد")
+                        )
+                    }
                 }
+            } catch (_: Exception) {
             }
         }
     }
@@ -136,7 +140,7 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
         if (smsReceiverRegistered) {
             try {
                 getApplication<Application>().unregisterReceiver(liveSmsReceiver)
-            } catch (_: IllegalArgumentException) {
+            } catch (_: Exception) {
             }
             smsReceiverRegistered = false
         }
@@ -200,7 +204,7 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             getApplication<Application>().startActivity(dialIntent)
-        } catch (_: ActivityNotFoundException) {
+        } catch (_: Exception) {
             viewModelScope.launch {
                 _events.emit(
                     KeylessUiEvent.ShowMessage(
@@ -243,6 +247,7 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (currentSettings.directSmsMode && !smsSender.hasSendSmsPermission() && !bypassPermissionPrompt) {
+            pendingSmsAction = action
             viewModelScope.launch {
                 _events.emit(KeylessUiEvent.RequestSmsPermission(action))
             }
@@ -267,6 +272,7 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (currentSettings.directSmsMode && !smsSender.hasSendSmsPermission()) {
+            pendingSmsAction = null
             viewModelScope.launch {
                 _events.emit(KeylessUiEvent.RequestSmsPermission(pendingAction = null))
             }
@@ -276,7 +282,9 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
         executeGpsRequestCommand(currentSettings)
     }
 
-    fun onPermissionResult(granted: Boolean, pendingAction: CarActionType?) {
+    fun onPermissionResult(granted: Boolean, fallbackAction: CarActionType? = null) {
+        val pendingAction = pendingSmsAction ?: fallbackAction
+        pendingSmsAction = null
         val currentSettings = settings.value
         if (pendingAction == null) {
             if (granted) {
@@ -300,6 +308,18 @@ class KeylessViewModel(application: Application) : AndroidViewModel(application)
             executeCommand(pendingAction, currentSettings)
         } else {
             executeComposerFallback(pendingAction, currentSettings)
+        }
+    }
+
+    fun onSmsPermissionLaunchFailed() {
+        pendingSmsAction = null
+        viewModelScope.launch {
+            _events.emit(
+                KeylessUiEvent.ShowMessage(
+                    "امکان نمایش پنجره مجوز پیامک وجود ندارد. مجوز را از تنظیمات گوشی فعال کنید.",
+                    isError = true
+                )
+            )
         }
     }
 

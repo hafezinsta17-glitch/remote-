@@ -64,7 +64,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(DiagUiState())
     val uiState: StateFlow<DiagUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<DiagEvent>()
+    private val _events = MutableSharedFlow<DiagEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<DiagEvent> = _events.asSharedFlow()
 
     private var pollingJob: Job? = null
@@ -75,20 +75,30 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshBluetoothState() {
-        val ctx = getApplication<Application>()
-        val hasPerm = client.hasBluetoothPermission(ctx)
-        val enabled = hasPerm && client.isBluetoothEnabled(ctx)
-        val paired = if (hasPerm && enabled) client.getPairedDevices(ctx) else emptyList()
-        _uiState.update { state ->
-            val selected = state.selectedDeviceAddress
-                .takeIf { addr -> paired.any { it.address == addr } }
-                ?: paired.firstOrNull()?.address.orEmpty()
-            state.copy(
-                hasBluetoothPermission = hasPerm,
-                isBluetoothEnabled = enabled,
-                pairedDevices = paired,
-                selectedDeviceAddress = selected
-            )
+        try {
+            val ctx = getApplication<Application>()
+            val hasPerm = client.hasBluetoothPermission(ctx)
+            val enabled = hasPerm && client.isBluetoothEnabled(ctx)
+            val paired = if (hasPerm && enabled) client.getPairedDevices(ctx) else emptyList()
+            _uiState.update { state ->
+                val selected = state.selectedDeviceAddress
+                    .takeIf { addr -> paired.any { it.address == addr } }
+                    ?: paired.firstOrNull()?.address.orEmpty()
+                state.copy(
+                    hasBluetoothPermission = hasPerm,
+                    isBluetoothEnabled = enabled,
+                    pairedDevices = paired,
+                    selectedDeviceAddress = selected
+                )
+            }
+        } catch (_: Exception) {
+            _uiState.update {
+                it.copy(
+                    hasBluetoothPermission = false,
+                    isBluetoothEnabled = false,
+                    pairedDevices = emptyList()
+                )
+            }
         }
     }
 
@@ -98,6 +108,18 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 _events.emit(DiagEvent.Toast("مجوز بلوتوث برای اتصال به آداپتور ELM327 لازم است.", isError = true))
             }
+        }
+    }
+
+    fun onBluetoothPermissionLaunchFailed() {
+        refreshBluetoothState()
+        viewModelScope.launch {
+            _events.emit(
+                DiagEvent.Toast(
+                    "امکان نمایش پنجره مجوز بلوتوث وجود ندارد. مجوز دستگاه‌های نزدیک را از تنظیمات گوشی فعال کنید.",
+                    isError = true
+                )
+            )
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,8 +30,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -51,6 +55,7 @@ import com.example.ui.theme.IceWhite
 import com.example.ui.theme.KeylessCarTheme
 import com.example.model.ElmConnectionState
 import com.example.model.SsatParamId
+import com.example.viewmodel.DiagEvent
 import com.example.viewmodel.DiagViewModel
 import com.example.viewmodel.KeylessUiEvent
 import com.example.viewmodel.KeylessViewModel
@@ -96,6 +101,7 @@ fun KeylessCarApp(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val diagState by diagViewModel.uiState.collectAsStateWithLifecycle()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     var lastSnackbarError by remember { mutableStateOf(false) }
     var pendingSmsAction by remember { mutableStateOf<CarActionType?>(null) }
@@ -106,7 +112,7 @@ fun KeylessCarApp(
     ) { granted ->
         val action = pendingSmsAction
         pendingSmsAction = null
-        viewModel.onPermissionResult(granted = granted, pendingAction = action)
+        viewModel.onPermissionResult(granted = granted, fallbackAction = action)
     }
 
     val smsReadPermissionLauncher = rememberLauncherForActivityResult(
@@ -116,28 +122,92 @@ fun KeylessCarApp(
         viewModel.onSmsReadPermissionsResult(readGranted)
     }
 
-    LaunchedEffect(Unit) {
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        diagViewModel.onBluetoothPermissionsResult(granted)
+    }
+
+    fun isActivityReadyForPrompt(): Boolean =
+        activity != null &&
+            !activity.isFinishing &&
+            !activity.isDestroyed &&
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is KeylessUiEvent.ShowMessage -> {
-                    lastSnackbarError = event.isError
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(
-                        message = event.text,
-                        duration = SnackbarDuration.Short
-                    )
+                    launch {
+                        lastSnackbarError = event.isError
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = event.text,
+                            duration = SnackbarDuration.Short
+                        )
+                    }
                 }
                 is KeylessUiEvent.RequestSmsPermission -> {
                     pendingSmsAction = event.pendingAction
-                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                    if (isActivityReadyForPrompt()) {
+                        try {
+                            smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                        } catch (_: Exception) {
+                            pendingSmsAction = null
+                            viewModel.onSmsPermissionLaunchFailed()
+                        }
+                    } else {
+                        pendingSmsAction = null
+                        viewModel.onSmsPermissionLaunchFailed()
+                    }
                 }
                 is KeylessUiEvent.RequestSmsReadPermissions -> {
-                    smsReadPermissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.READ_SMS,
-                            Manifest.permission.RECEIVE_SMS
+                    if (isActivityReadyForPrompt()) {
+                        try {
+                            smsReadPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_SMS,
+                                    Manifest.permission.RECEIVE_SMS
+                                )
+                            )
+                        } catch (_: Exception) {
+                            viewModel.onSmsPermissionLaunchFailed()
+                        }
+                    } else {
+                        viewModel.onSmsPermissionLaunchFailed()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(diagViewModel) {
+        diagViewModel.events.collect { event ->
+            when (event) {
+                is DiagEvent.Toast -> {
+                    launch {
+                        lastSnackbarError = event.isError
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = event.message,
+                            duration = SnackbarDuration.Short
                         )
-                    )
+                    }
+                }
+                DiagEvent.RequestBluetoothPermissions -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (isActivityReadyForPrompt()) {
+                            try {
+                                btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            } catch (_: Exception) {
+                                diagViewModel.onBluetoothPermissionLaunchFailed()
+                            }
+                        } else {
+                            diagViewModel.onBluetoothPermissionLaunchFailed()
+                        }
+                    } else {
+                        diagViewModel.onBluetoothPermissionsResult(true)
+                    }
                 }
             }
         }

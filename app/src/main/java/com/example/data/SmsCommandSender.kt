@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.example.model.SmsDispatchStatus
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 data class SmsSendResult(
@@ -24,11 +25,17 @@ data class SmsSendResult(
 
 class SmsCommandSender(private val context: Context) {
 
+    private val appContext = context.applicationContext ?: context
+
     fun hasSendSmsPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.SEND_SMS
-        ) == PackageManager.PERMISSION_GRANTED
+        return try {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.SEND_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun openSmsComposer(phoneNumber: String, messageBody: String): SmsSendResult {
@@ -45,12 +52,12 @@ class SmsCommandSender(private val context: Context) {
                 putExtra("sms_body", messageBody)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            appContext.startActivity(intent)
             SmsSendResult(
                 status = SmsDispatchStatus.COMPOSER_OPENED,
                 message = "صفحه پیامک با دستور «$messageBody» باز شد"
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             SmsSendResult(
                 status = SmsDispatchStatus.FAILED,
                 message = "برنامه پیامک در دستگاه یافت نشد"
@@ -79,7 +86,11 @@ class SmsCommandSender(private val context: Context) {
             )
         }
 
-        val hasTelephony = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        val hasTelephony = try {
+            appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        } catch (_: Exception) {
+            false
+        }
         if (!hasTelephony) {
             return SmsSendResult(
                 status = SmsDispatchStatus.SIMULATED_PREVIEW,
@@ -87,57 +98,82 @@ class SmsCommandSender(private val context: Context) {
             )
         }
 
-        val action = "com.example.KEYLESS_SMS_SENT_${System.nanoTime()}"
+        val smsManager: SmsManager? = resolveSmsManager()
+        if (smsManager == null) {
+            return SmsSendResult(
+                status = SmsDispatchStatus.FAILED,
+                message = "سرویس پیامک در این دستگاه در دسترس نیست؛ حالت باز کردن برنامه پیامک را امتحان کنید"
+            )
+        }
+
+        val action = "${appContext.packageName}.KEYLESS_SMS_SENT_${System.nanoTime()}"
+        val requestCode = (System.nanoTime() and 0x7FFFFFFF).toInt()
+
         val resultCode = withTimeoutOrNull(6000L) {
             suspendCancellableCoroutine { continuation ->
-                val receiver = object : BroadcastReceiver() {
-                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                val unregistered = AtomicBoolean(false)
+                var registered = false
+
+                lateinit var receiver: BroadcastReceiver
+                fun safeUnregister() {
+                    if (registered && unregistered.compareAndSet(false, true)) {
                         try {
-                            context.unregisterReceiver(this)
-                        } catch (_: IllegalArgumentException) {
+                            appContext.unregisterReceiver(receiver)
+                        } catch (_: Exception) {
                         }
+                    }
+                }
+
+                receiver = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        safeUnregister()
                         if (continuation.isActive) {
                             continuation.resume(resultCode)
                         }
                     }
                 }
 
-                val filter = IntentFilter(action)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("UnspecifiedRegisterReceiverFlag")
-                    context.registerReceiver(receiver, filter)
-                }
-
                 continuation.invokeOnCancellation {
-                    try {
-                        context.unregisterReceiver(receiver)
-                    } catch (_: IllegalArgumentException) {
-                    }
+                    safeUnregister()
                 }
 
                 try {
-                    val sentIntent = PendingIntent.getBroadcast(
-                        context,
-                        0,
-                        Intent(action).setPackage(context.packageName),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-
-                    val smsManager: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        context.getSystemService(SmsManager::class.java)
+                    val filter = IntentFilter(action)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
                     } else {
-                        @Suppress("DEPRECATION")
-                        SmsManager.getDefault()
+                        @Suppress("UnspecifiedRegisterReceiverFlag")
+                        appContext.registerReceiver(receiver, filter)
+                    }
+                    registered = true
+                } catch (_: Exception) {
+                    registered = false
+                }
+
+                try {
+                    val sentIntent = if (registered) {
+                        PendingIntent.getBroadcast(
+                            appContext,
+                            requestCode,
+                            Intent(action).setPackage(appContext.packageName),
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                        )
+                    } else {
+                        null
                     }
 
                     smsManager.sendTextMessage(cleanPhone, null, messageBody, sentIntent, null)
-                } catch (e: Exception) {
-                    try {
-                        context.unregisterReceiver(receiver)
-                    } catch (_: IllegalArgumentException) {
+
+                    if (!registered && continuation.isActive) {
+                        continuation.resume(Activity.RESULT_OK)
                     }
+                } catch (_: SecurityException) {
+                    safeUnregister()
+                    if (continuation.isActive) {
+                        continuation.resume(SECURITY_ERROR_CODE)
+                    }
+                } catch (_: Exception) {
+                    safeUnregister()
                     if (continuation.isActive) {
                         continuation.resume(Int.MIN_VALUE)
                     }
@@ -149,6 +185,10 @@ class SmsCommandSender(private val context: Context) {
             Activity.RESULT_OK -> SmsSendResult(
                 status = SmsDispatchStatus.SENT,
                 message = "پیامک «$messageBody» به $cleanPhone ارسال شد"
+            )
+            SECURITY_ERROR_CODE -> SmsSendResult(
+                status = SmsDispatchStatus.FAILED,
+                message = "مجوز ارسال پیامک توسط سیستم یا تنظیمات محدود شده است"
             )
             SmsManager.RESULT_ERROR_NO_SERVICE,
             SmsManager.RESULT_ERROR_RADIO_OFF -> SmsSendResult(
@@ -164,5 +204,23 @@ class SmsCommandSender(private val context: Context) {
                 message = "خطا در ارسال پیامک (کد $resultCode)"
             )
         }
+    }
+
+    private fun resolveSmsManager(): SmsManager? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                appContext.getSystemService(SmsManager::class.java)
+                    ?: @Suppress("DEPRECATION") SmsManager.getDefault()
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    companion object {
+        private const val SECURITY_ERROR_CODE = -999
     }
 }
