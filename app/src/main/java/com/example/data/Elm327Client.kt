@@ -56,21 +56,6 @@ class Elm327Client {
         }
     }
 
-    private fun hasBluetoothScanPermission(context: Context): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    android.Manifest.permission.BLUETOOTH_SCAN
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     fun isBluetoothEnabled(context: Context): Boolean {
         val adapter = getBluetoothAdapter(context) ?: return false
         return try {
@@ -133,12 +118,6 @@ class Elm327Client {
         disconnect()
 
         try {
-            if (hasBluetoothScanPermission(context)) {
-                try {
-                    adapter.cancelDiscovery()
-                } catch (_: Exception) {
-                }
-            }
             val device: BluetoothDevice = adapter.getRemoteDevice(macAddress)
             val deviceLabel = try {
                 device.name?.takeIf { it.isNotBlank() } ?: macAddress
