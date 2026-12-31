@@ -2,6 +2,8 @@ package com.example.data
 
 import com.example.model.DtcCode
 import com.example.model.DtcSeverity
+import com.example.model.KwpConfidence
+import com.example.model.KwpDecodedParam
 import com.example.model.MilStatus
 import com.example.model.ParamHealth
 import com.example.model.SsatParamId
@@ -209,6 +211,256 @@ object ObdProtocolParser {
             i += 2
         }
         return bytes.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Decodes live parameters from Iranian SSAT H43M (`I4A11120----KH-H43M-1-12`) KWP2000 `21 01`
+     * 90-byte response payload (`61 01 <d[0]..d[89]>`).
+     *
+     * - `d[0] / 10.0` (Battery Voltage) is **VERIFIED** directly against `ATRV` across all captures.
+     * - Other channels are marked **ESTIMATED** based on physical correlation between moving (~2000–2293 rpm)
+     *   and stationary idle (~860–910 rpm) captures from the vehicle until cross-checked with a factory tool.
+     */
+    fun decodeKwp2101Parameters(bytes: List<Int>): List<KwpDecodedParam> {
+        if (bytes.isEmpty()) return emptyList()
+        val list = ArrayList<KwpDecodedParam>(12)
+
+        fun u16Le(idx: Int): Int? {
+            if (idx + 1 >= bytes.size) return null
+            return bytes[idx] or (bytes[idx + 1] shl 8)
+        }
+
+        // d[0] / 10 -> Battery voltage (verified against ATRV across 7/7 captures)
+        val vbat = bytes[0] / 10f
+        if (vbat in 4.0f..28.0f) {
+            list.add(
+                KwpDecodedParam(
+                    key = "vbat",
+                    labelFa = "ولتاژ باتری / دینام",
+                    byteOffset = "d[0]",
+                    value = vbat,
+                    formattedValue = String.format(Locale.US, "%.1f", vbat),
+                    unit = "V",
+                    confidence = KwpConfidence.VERIFIED,
+                    health = evaluateHealth(SsatParamId.BATTERY_VOLTAGE, vbat)
+                )
+            )
+        }
+
+        // d[19..20] LE16 -> Engine RPM (860–910 idle vs 1991–2293 moving)
+        u16Le(19)?.takeIf { it in 0..9000 }?.let { rpm ->
+            val v = rpm.toFloat()
+            list.add(
+                KwpDecodedParam(
+                    key = "rpm",
+                    labelFa = "دور موتور",
+                    byteOffset = "d[19..20]",
+                    value = v,
+                    formattedValue = rpm.toString(),
+                    unit = "rpm",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = evaluateHealth(SsatParamId.RPM, v)
+                )
+            )
+        }
+
+        // d[21..22] LE16 -> Target idle RPM (856–863 stationary vs 1050 rolling anti-stall)
+        u16Le(21)?.takeIf { it in 0..4000 }?.let { tgt ->
+            list.add(
+                KwpDecodedParam(
+                    key = "target_idle_rpm",
+                    labelFa = "دور هدف آرام",
+                    byteOffset = "d[21..22]",
+                    value = tgt.toFloat(),
+                    formattedValue = tgt.toString(),
+                    unit = "rpm",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = ParamHealth.NORMAL
+                )
+            )
+        }
+
+        // d[18] -> Vehicle speed (0 stationary, 29–31 at ~2000–2293 rpm in 2nd gear)
+        bytes.getOrNull(18)?.let { spd ->
+            val v = spd.toFloat()
+            list.add(
+                KwpDecodedParam(
+                    key = "speed",
+                    labelFa = "سرعت خودرو",
+                    byteOffset = "d[18]",
+                    value = v,
+                    formattedValue = spd.toString(),
+                    unit = "km/h",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = evaluateHealth(SsatParamId.VEHICLE_SPEED, v)
+                )
+            )
+        }
+
+        // d[4] - 40 -> Coolant temperature (82°C -> 63–64°C after 42 min cooldown)
+        bytes.getOrNull(4)?.let { raw ->
+            val tempC = raw - 40
+            if (tempC in -40..150) {
+                val v = tempC.toFloat()
+                list.add(
+                    KwpDecodedParam(
+                        key = "coolant",
+                        labelFa = "دمای آب موتور",
+                        byteOffset = "d[4]",
+                        value = v,
+                        formattedValue = tempC.toString(),
+                        unit = "°C",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = evaluateHealth(SsatParamId.COOLANT_TEMP, v)
+                    )
+                )
+            }
+        }
+
+        // d[2] - 40 -> Intake air temperature (28–33°C across captures)
+        bytes.getOrNull(2)?.let { raw ->
+            val iatC = raw - 40
+            if (iatC in -40..120) {
+                val v = iatC.toFloat()
+                list.add(
+                    KwpDecodedParam(
+                        key = "iat",
+                        labelFa = "دمای هوای ورودی",
+                        byteOffset = "d[2]",
+                        value = v,
+                        formattedValue = iatC.toString(),
+                        unit = "°C",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = evaluateHealth(SsatParamId.IAT, v)
+                    )
+                )
+            }
+        }
+
+        // d[11..12] LE16 / 100 -> Air mass flow (3.30–3.41 g/s idle vs 11.05–11.64 g/s moving)
+        u16Le(11)?.let { raw ->
+            val maf = raw / 100f
+            list.add(
+                KwpDecodedParam(
+                    key = "airflow",
+                    labelFa = "جریان هوا (MAF)",
+                    byteOffset = "d[11..12]",
+                    value = maf,
+                    formattedValue = String.format(Locale.US, "%.2f", maf),
+                    unit = "g/s",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = evaluateHealth(SsatParamId.MAF, maf)
+                )
+            )
+        }
+
+        // d[13..14] LE16 / 1000 -> Injector pulse width candidate (3.95–4.25 ms idle vs 4.19–4.57 ms moving)
+        u16Le(13)?.let { raw ->
+            val ms = raw / 1000f
+            list.add(
+                KwpDecodedParam(
+                    key = "inj_pw",
+                    labelFa = "زمان پاشش سوخت",
+                    byteOffset = "d[13..14]",
+                    value = ms,
+                    formattedValue = String.format(Locale.US, "%.2f", ms),
+                    unit = "ms",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = ParamHealth.UNKNOWN
+                )
+            )
+        }
+
+        // d[62] -> Throttle / load raw index (17–18 idle vs 101–111 moving)
+        bytes.getOrNull(62)?.let { raw ->
+            list.add(
+                KwpDecodedParam(
+                    key = "load_raw",
+                    labelFa = "شاخص بار / دریچه",
+                    byteOffset = "d[62]",
+                    value = raw.toFloat(),
+                    formattedValue = raw.toString(),
+                    unit = "raw",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = ParamHealth.UNKNOWN
+                )
+            )
+        }
+
+        // d[72..73] LE16 -> Reference / sensor voltage (785–811 mV steady across captures)
+        u16Le(72)?.let { mv ->
+            list.add(
+                KwpDecodedParam(
+                    key = "ref_mv",
+                    labelFa = "ولتاژ سنسور / مرجع",
+                    byteOffset = "d[72..73]",
+                    value = mv.toFloat(),
+                    formattedValue = mv.toString(),
+                    unit = "mV",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = ParamHealth.UNKNOWN
+                )
+            )
+        }
+
+        // d[33..40] (4 × LE16) -> 4-cylinder balanced channel average (689–746 idle vs 830–919 moving)
+        if (bytes.size > 40) {
+            val c1 = u16Le(33) ?: 0
+            val c2 = u16Le(35) ?: 0
+            val c3 = u16Le(37) ?: 0
+            val c4 = u16Le(39) ?: 0
+            val avg = (c1 + c2 + c3 + c4) / 4f
+            list.add(
+                KwpDecodedParam(
+                    key = "cyl_avg",
+                    labelFa = "میانگین ۴ سیلندر",
+                    byteOffset = "d[33..40]",
+                    value = avg,
+                    formattedValue = String.format(Locale.US, "%.0f", avg),
+                    unit = "raw",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = ParamHealth.UNKNOWN
+                )
+            )
+        }
+
+        return list
+    }
+
+    /**
+     * Maps the primary decoded KWP2000 `21 01` channels into [SsatParameterReading] entries
+     * so cockpit arc gauges stay live when standard OBD-II `01xx` PIDs are unsupported.
+     */
+    fun decodeKwp2101Readings(
+        bytes: List<Int>,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): Map<SsatParamId, SsatParameterReading> {
+        val result = LinkedHashMap<SsatParamId, SsatParameterReading>()
+        decodeKwp2101Parameters(bytes).forEach { p ->
+            val targetId = when (p.key) {
+                "vbat" -> SsatParamId.BATTERY_VOLTAGE
+                "rpm" -> SsatParamId.RPM
+                "speed" -> SsatParamId.VEHICLE_SPEED
+                "coolant" -> SsatParamId.COOLANT_TEMP
+                "iat" -> SsatParamId.IAT
+                "airflow" -> SsatParamId.MAF
+                else -> null
+            } ?: return@forEach
+            result[targetId] = buildReading(targetId, p.value, timestampMillis)
+        }
+        return result
+    }
+
+    fun formatKwp2101Summary(bytes: List<Int>): String {
+        val byKey = decodeKwp2101Parameters(bytes).associateBy { it.key }
+        val parts = mutableListOf<String>()
+        byKey["vbat"]?.let { parts.add("${it.formattedValue}V") }
+        byKey["rpm"]?.let { parts.add("~${it.formattedValue}rpm") }
+        byKey["speed"]?.let { parts.add("~${it.formattedValue}km/h") }
+        byKey["coolant"]?.let { parts.add("~${it.formattedValue}°C") }
+        byKey["iat"]?.let { parts.add("IAT~${it.formattedValue}°C") }
+        byKey["airflow"]?.let { parts.add("MAF~${it.formattedValue}g/s") }
+        return parts.joinToString(" | ")
     }
 
     fun parseVoltage(raw: String): Float? {

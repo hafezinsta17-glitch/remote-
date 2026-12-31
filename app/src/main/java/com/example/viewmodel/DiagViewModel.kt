@@ -329,11 +329,21 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
+        val kwpDecodedReadings = if (info.initialKwp2101Bytes.isNotEmpty()) {
+            ObdProtocolParser.decodeKwp2101Readings(info.initialKwp2101Bytes, now)
+        } else {
+            emptyMap()
+        }
         _uiState.update { state ->
-            val updatedReadings = if (initialVoltReading != null) {
+            val withVolt = if (initialVoltReading != null) {
                 state.liveReadings + (SsatParamId.BATTERY_VOLTAGE to initialVoltReading)
             } else {
                 state.liveReadings
+            }
+            val updatedReadings = if (kwpDecodedReadings.isNotEmpty()) {
+                withVolt + kwpDecodedReadings
+            } else {
+                withVolt
             }
             state.copy(
                 connectionState = ElmConnectionState.Connected(
@@ -341,7 +351,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     adapterInfo = info.adapterInfo,
                     protocolLabel = info.protocolLabel,
                     headerLabel = info.headerLabel,
-                    batteryVoltage = info.batteryVoltage,
+                    batteryVoltage = kwpDecodedReadings[SsatParamId.BATTERY_VOLTAGE]?.value ?: info.batteryVoltage,
                     ecuResponding = info.ecuResponding,
                     supportedPidCount = info.supportedPids.size,
                     ecuId = info.ecuId,
@@ -541,29 +551,38 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             onSuccess = { raw ->
                 val bytes = ObdProtocolParser.parseKwp2101Payload(raw)
                 if (bytes != null && bytes.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val decodedReadings = ObdProtocolParser.decodeKwp2101Readings(bytes, now)
                     var count = 1
                     _uiState.update { state ->
                         val prev = state.kwp2101Snapshot
                         count = (prev?.pollCount ?: 0) + 1
                         val updatedConn = if (state.connectionState is ElmConnectionState.Connected) {
-                            state.connectionState.copy(ecuResponding = true, kwp2101Active = true)
+                            state.connectionState.copy(
+                                ecuResponding = true,
+                                kwp2101Active = true,
+                                batteryVoltage = decodedReadings[SsatParamId.BATTERY_VOLTAGE]?.value
+                                    ?: state.connectionState.batteryVoltage
+                            )
                         } else {
                             state.connectionState
                         }
                         state.copy(
                             connectionState = updatedConn,
                             kwp2101Active = true,
+                            liveReadings = state.liveReadings + decodedReadings,
                             kwp2101Snapshot = Kwp2101Snapshot(
                                 bytes = bytes,
                                 previousBytes = prev?.bytes ?: emptyList(),
                                 rawHex = raw,
                                 pollCount = count,
-                                updatedAtMillis = System.currentTimeMillis()
+                                updatedAtMillis = now
                             )
                         )
                     }
                     if (logRaw) {
-                        val preview = bytes.joinToString(" ") { String.format(Locale.US, "%02X", it) }
+                        val summary = ObdProtocolParser.formatKwp2101Summary(bytes)
+                        val preview = if (summary.isNotBlank()) summary else bytes.joinToString(" ") { String.format(Locale.US, "%02X", it) }
                         appendLog("2101 #$count", preview, isError = false)
                     }
                     true
@@ -915,23 +934,32 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else if (!isErr && cmd == "2101") {
                     ObdProtocolParser.parseKwp2101Payload(response)?.let { bytes ->
+                        val now = System.currentTimeMillis()
+                        val decodedReadings = ObdProtocolParser.decodeKwp2101Readings(bytes, now)
                         _uiState.update { state ->
                             val prev = state.kwp2101Snapshot
                             val conn = (state.connectionState as? ElmConnectionState.Connected)?.copy(
                                 ecuResponding = true,
-                                kwp2101Active = true
+                                kwp2101Active = true,
+                                batteryVoltage = decodedReadings[SsatParamId.BATTERY_VOLTAGE]?.value
+                                    ?: state.connectionState.batteryVoltage
                             ) ?: state.connectionState
                             state.copy(
                                 kwp2101Active = true,
                                 connectionState = conn,
+                                liveReadings = state.liveReadings + decodedReadings,
                                 kwp2101Snapshot = Kwp2101Snapshot(
                                     bytes = bytes,
                                     previousBytes = prev?.bytes ?: emptyList(),
                                     rawHex = response,
                                     pollCount = (prev?.pollCount ?: 0) + 1,
-                                    updatedAtMillis = System.currentTimeMillis()
+                                    updatedAtMillis = now
                                 )
                             )
+                        }
+                        val summary = ObdProtocolParser.formatKwp2101Summary(bytes)
+                        if (summary.isNotBlank()) {
+                            appendLog("2101 DECODED", summary, isError = false)
                         }
                     }
                 } else if (!isErr && (cmd == "1800FF00" || cmd == "17FF00")) {

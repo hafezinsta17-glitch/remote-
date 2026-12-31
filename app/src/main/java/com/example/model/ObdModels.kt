@@ -133,3 +133,20 @@ data class Kwp2101Snapshot(
     val pollCount: Int,
     val updatedAtMillis: Long
 )
+
+enum class KwpConfidence(val labelFa: String) {
+    VERIFIED("تأییدشده"),
+    ESTIMATED("تخمینی")
+}
+
+data class KwpDecodedParam(
+    val key: String,
+    val labelFa: String,
+    val byteOffset: String,
+    val value: Float,
+    val formattedValue: String,
+    val unit: String,
+    val confidence: KwpConfidence,
+    val health: ParamHealth = ParamHealth.UNKNOWN
+)
+

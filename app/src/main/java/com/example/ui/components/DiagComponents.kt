@@ -78,6 +78,8 @@ import com.example.model.ElmConnectionType
 import com.example.model.ElmHeaderProfile
 import com.example.model.ElmProtocol
 import com.example.model.Kwp2101Snapshot
+import com.example.model.KwpConfidence
+import com.example.model.KwpDecodedParam
 import com.example.model.ParamHealth
 import com.example.model.SsatParamId
 import com.example.model.SsatParameterReading
@@ -1308,3 +1310,182 @@ fun Kwp2101LivePanel(
         }
     }
 }
+
+@Composable
+fun Kwp2101DecodedSection(
+    decodedParams: List<KwpDecodedParam>,
+    pollCount: Int,
+    byteCount: Int,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = CockpitSurface,
+            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "پارامترهای زنده استخراج‌شده از 2101",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ElectricCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = "#$pollCount • ${byteCount}B",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = SlateSilver
+                        )
+                    }
+                }
+                Text(
+                    text = "ولتاژ باتری (d[0]) با ATRV تأیید شده است. سایر پارامترها بر اساس مقایسه لاگ‌های حرکت و درجا کالیبره اولیه شده‌اند (تخمینی) تا در کنار دیاگ مرجع دقیق‌تر شوند.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateSilver
+                )
+            }
+        }
+
+        decodedParams.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Kwp2101DecodedCard(
+                    param = pair[0],
+                    modifier = Modifier.weight(1f)
+                )
+                if (pair.size > 1) {
+                    Kwp2101DecodedCard(
+                        param = pair[1],
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Kwp2101DecodedCard(
+    param: KwpDecodedParam,
+    modifier: Modifier = Modifier
+) {
+    val isVerified = param.confidence == KwpConfidence.VERIFIED
+    val badgeColor = if (isVerified) EmeraldEngine else AmberFlasher
+    val badgeBg = if (isVerified) EmeraldContainer.copy(alpha = 0.65f) else AmberContainer.copy(alpha = 0.55f)
+    val valueAccent = when (param.health) {
+        ParamHealth.CRITICAL -> CrimsonLock
+        ParamHealth.WARNING -> AmberFlasher
+        ParamHealth.NORMAL -> EmeraldEngine
+        ParamHealth.UNKNOWN -> ElectricCyan
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("diag_kwp_param_${param.key}"),
+        shape = RoundedCornerShape(16.dp),
+        color = CockpitCard,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (param.health == ParamHealth.CRITICAL) {
+                CrimsonLock.copy(alpha = 0.7f)
+            } else if (isVerified) {
+                EmeraldEngine.copy(alpha = 0.45f)
+            } else {
+                CockpitOutline
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = param.labelFa,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SlateSilver,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg,
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = param.confidence.labelFa,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = param.formattedValue,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 21.sp,
+                            color = IceWhite
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = param.unit,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = valueAccent,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = param.byteOffset,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.sp,
+                        color = SlateMuted,
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

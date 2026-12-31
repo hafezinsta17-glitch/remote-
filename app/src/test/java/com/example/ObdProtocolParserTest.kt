@@ -262,4 +262,50 @@ class ObdProtocolParserTest {
         assertTrue(ObdProtocolParser.isPositiveStartSession("SEARCHING\r\n82 F1 11 50 81 55"))
         assertEquals("58011661E1", ObdProtocolParser.stripKwpFrame("BUS INIT: ... OK 85 F1 11 58 01 16 61 E1 38"))
     }
+
+    @Test
+    fun decodeKwp2101Parameters_decodesMovingAndIdleRealCaptures() {
+        // Real moving frame (13:52:16, ATRV=13.1V)
+        val movingFrame = "80 F1 11 5C 61 01 83 BD 44 AF 7A 87 25 11 9D 15 50 51 04 BD 11 35 " +
+            "1A 79 1D C7 07 1A 04 FF 00 82 00 00 00 4F 4F 4F 4F 9E 03 8E 03 97 03 97 03 " +
+            "DB 03 4C 00 01 04 08 E3 FE 68 00 DE E4 BF 00 F2 66 00 00 14 EE 65 00 00 5F " +
+            "53 9B 00 00 65 08 13 03 00 0B 07 04 00 02 00 00 00 00 00 00 01 00 01 81 EE"
+        val movingBytes = ObdProtocolParser.parseKwp2101Payload(movingFrame)!!
+        val movingParams = ObdProtocolParser.decodeKwp2101Parameters(movingBytes).associateBy { it.key }
+        assertEquals(13.1f, movingParams["vbat"]!!.value, 0.01f)
+        assertEquals(com.example.model.KwpConfidence.VERIFIED, movingParams["vbat"]!!.confidence)
+        assertEquals(1991f, movingParams["rpm"]!!.value, 0.01f)
+        assertEquals(1050f, movingParams["target_idle_rpm"]!!.value, 0.01f)
+        assertEquals(29f, movingParams["speed"]!!.value, 0.01f)
+        assertEquals(82f, movingParams["coolant"]!!.value, 0.01f)
+        assertEquals(28f, movingParams["iat"]!!.value, 0.01f)
+        assertEquals(11.05f, movingParams["airflow"]!!.value, 0.01f)
+        assertEquals(4.541f, movingParams["inj_pw"]!!.value, 0.002f)
+        assertEquals(101f, movingParams["load_raw"]!!.value, 0.01f)
+        assertEquals(787f, movingParams["ref_mv"]!!.value, 0.01f)
+        assertEquals(918.5f, movingParams["cyl_avg"]!!.value, 0.5f)
+
+        // Real stationary idle frame (14:34:34, ATRV=13.2V)
+        val idleFrame = "80 F1 11 5C 61 01 84 BD 49 AA 68 92 15 00 00 16 46 4C 01 B2 0F 02 " +
+            "12 79 00 75 03 5F 03 FF 00 2A 00 00 00 A4 A4 A4 A4 E6 02 E6 02 E5 02 E5 02 " +
+            "28 03 51 00 01 1F 10 42 0E 78 00 A7 EB DE 00 5A 1C 36 F8 14 EE 12 00 00 00 " +
+            "00 9A 09 00 12 04 23 03 00 69 07 04 00 00 00 00 00 00 00 00 01 00 01 81 1D"
+        val idleBytes = ObdProtocolParser.parseKwp2101Payload(idleFrame)!!
+        val idleReadings = ObdProtocolParser.decodeKwp2101Readings(idleBytes)
+        assertEquals(13.2f, idleReadings[SsatParamId.BATTERY_VOLTAGE]!!.value, 0.01f)
+        assertEquals(885f, idleReadings[SsatParamId.RPM]!!.value, 0.01f)
+        assertEquals(0f, idleReadings[SsatParamId.VEHICLE_SPEED]!!.value, 0.01f)
+        assertEquals(64f, idleReadings[SsatParamId.COOLANT_TEMP]!!.value, 0.01f)
+        assertEquals(33f, idleReadings[SsatParamId.IAT]!!.value, 0.01f)
+        assertEquals(3.32f, idleReadings[SsatParamId.MAF]!!.value, 0.01f)
+
+        val summary = ObdProtocolParser.formatKwp2101Summary(idleBytes)
+        assertTrue(summary.contains("13.2V"))
+        assertTrue(summary.contains("885rpm"))
+        assertTrue(summary.contains("64°C"))
+
+        // Truncated/empty inputs must never crash
+        assertTrue(ObdProtocolParser.decodeKwp2101Parameters(emptyList()).isEmpty())
+        assertEquals(1, ObdProtocolParser.decodeKwp2101Parameters(listOf(0x84)).size)
+    }
 }

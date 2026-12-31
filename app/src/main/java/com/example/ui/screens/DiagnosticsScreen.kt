@@ -82,11 +82,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.ObdProtocolParser
 import com.example.model.DiagTab
 import com.example.model.ElmConnectionState
 import com.example.model.SsatParamId
 import com.example.ui.components.DtcCodeCard
 import com.example.ui.components.ElmConnectionCard
+import com.example.ui.components.Kwp2101DecodedSection
 import com.example.ui.components.Kwp2101LivePanel
 import com.example.ui.components.SsatArcGauge
 import com.example.ui.components.SsatParamCard
@@ -128,6 +130,7 @@ fun DiagnosticsScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var customCommand by remember { mutableStateOf("") }
     var kwpOnlyChanged by remember { mutableStateOf(false) }
+    var showRawKwpBytes by remember { mutableStateOf(false) }
 
     val copyLogsToClipboard: () -> Unit = {
         val text = diagViewModel.formatLogsForCopy()
@@ -213,18 +216,87 @@ fun DiagnosticsScreen(
                                 )
                             }
                         } else if (state.kwp2101Active && state.kwp2101Snapshot != null) {
-                            item(key = "kwp_voltage_card") {
-                                SsatParamCard(
-                                    param = SsatParamId.BATTERY_VOLTAGE,
-                                    reading = state.liveReadings[SsatParamId.BATTERY_VOLTAGE]
+                            val snapshot = state.kwp2101Snapshot!!
+                            item(key = "kwp_hero_gauges") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SsatArcGauge(
+                                        title = "دور موتور ~",
+                                        reading = state.liveReadings[SsatParamId.RPM],
+                                        minValue = 0f,
+                                        maxValue = 7000f,
+                                        unit = "RPM",
+                                        accentColor = ElectricCyan,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SsatArcGauge(
+                                        title = "سرعت ~",
+                                        reading = state.liveReadings[SsatParamId.VEHICLE_SPEED],
+                                        minValue = 0f,
+                                        maxValue = 180f,
+                                        unit = "km/h",
+                                        accentColor = EmeraldEngine,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SsatArcGauge(
+                                        title = "ولتاژ باتری",
+                                        reading = state.liveReadings[SsatParamId.BATTERY_VOLTAGE],
+                                        minValue = 10f,
+                                        maxValue = 16f,
+                                        unit = "V",
+                                        accentColor = AmberFlasher,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            item(key = "kwp_decoded_section") {
+                                val decodedParams = remember(snapshot.bytes) {
+                                    ObdProtocolParser.decodeKwp2101Parameters(snapshot.bytes)
+                                }
+                                Kwp2101DecodedSection(
+                                    decodedParams = decodedParams,
+                                    pollCount = snapshot.pollCount,
+                                    byteCount = snapshot.bytes.size
                                 )
                             }
-                            item(key = "kwp_2101_panel") {
-                                Kwp2101LivePanel(
-                                    snapshot = state.kwp2101Snapshot!!,
-                                    onlyChanged = kwpOnlyChanged,
-                                    onToggleOnlyChanged = { kwpOnlyChanged = it }
-                                )
+                            item(key = "kwp_raw_toggle") {
+                                OutlinedButton(
+                                    onClick = { showRawKwpBytes = !showRawKwpBytes },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("diag_kwp_toggle_raw_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, if (showRawKwpBytes) ElectricCyan else CockpitOutline)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Terminal,
+                                        contentDescription = null,
+                                        tint = if (showRawKwpBytes) ElectricCyan else SlateSilver,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (showRawKwpBytes) {
+                                            "مخفی کردن بایت‌های خام 2101 (${snapshot.bytes.size})"
+                                        } else {
+                                            "نمایش بایت‌های خام 2101 (${snapshot.bytes.size})"
+                                        },
+                                        color = if (showRawKwpBytes) ElectricCyan else SlateSilver,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (showRawKwpBytes) {
+                                item(key = "kwp_2101_panel") {
+                                    Kwp2101LivePanel(
+                                        snapshot = snapshot,
+                                        onlyChanged = kwpOnlyChanged,
+                                        onToggleOnlyChanged = { kwpOnlyChanged = it }
+                                    )
+                                }
                             }
                         } else {
                             item(key = "hero_gauges") {
