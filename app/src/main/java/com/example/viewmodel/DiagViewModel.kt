@@ -155,8 +155,13 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedHeaderProfile = profile) }
         if (_uiState.value.connectionState is ElmConnectionState.Connected && profile.headerHex != null) {
             viewModelScope.launch {
-                client.sendCommand("ATSH${profile.headerHex}", timeoutMs = 1500L)
-                appendLog("HEADER", "تنظیم هدر ECU روی ${profile.labelFa}", isError = false)
+                val res = client.sendCommand("ATSH${profile.headerHex}", timeoutMs = 1500L)
+                res.onSuccess {
+                    appendLog("HEADER", "تنظیم هدر ECU روی ${profile.labelFa}", isError = false)
+                }.onFailure { err ->
+                    appendLog("HEADER", err.localizedMessage ?: "خطای تنظیم هدر", isError = true)
+                    handleFatalTransportError(err)
+                }
             }
         }
     }
@@ -274,7 +279,9 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     _events.emit(DiagEvent.Toast("ECU پاسخ نداد؛ جزئیات را در ترمینال بررسی کنید.", isError = true))
                 }
             }.onFailure { err ->
-                _events.emit(DiagEvent.Toast(err.localizedMessage ?: "خطا در تشخیص خودکار ECU", isError = true))
+                if (!handleFatalTransportError(err)) {
+                    _events.emit(DiagEvent.Toast(err.localizedMessage ?: "خطا در تشخیص خودکار ECU", isError = true))
+                }
             }
         }
     }
@@ -373,6 +380,36 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun isFatalTransportError(err: Throwable): Boolean {
+        if (!client.isTransportOpen) return true
+        val msg = err.message.orEmpty()
+        return msg.contains("Broken pipe", ignoreCase = true) ||
+            msg.contains("socket closed", ignoreCase = true) ||
+            msg.contains("ارتباط با دیاگ قطع شد") ||
+            msg.contains("بسته است") ||
+            msg.contains("اتصال به آداپتور ELM327 برقرار نیست")
+    }
+
+    private suspend fun handleFatalTransportError(err: Throwable, emitToast: Boolean = true): Boolean {
+        if (!isFatalTransportError(err)) return false
+        stopLivePolling()
+        client.disconnect()
+        val msg = "ارتباط بلوتوث با آداپتور قطع شد. دوباره متصل شوید."
+        val alreadyErrored = _uiState.value.connectionState is ElmConnectionState.Error
+        _uiState.update {
+            it.copy(
+                connectionState = ElmConnectionState.Error(msg),
+                isPollingLive = false,
+                isScanningDtc = false,
+                isProbingEcu = false
+            )
+        }
+        if (emitToast && !alreadyErrored) {
+            _events.emit(DiagEvent.Toast(msg, isError = true))
+        }
+        return true
+    }
+
     fun toggleLivePolling() {
         if (_uiState.value.isPollingLive) {
             stopLivePolling()
@@ -462,7 +499,9 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (_uiState.value.kwp2101Active) {
                 val ok = pollKwp2101Once(logRaw = true)
+                if (!client.isTransportOpen) return@launch
                 querySingleParam(SsatParamId.BATTERY_VOLTAGE, logOnFailure = false)
+                if (!client.isTransportOpen) return@launch
                 if (!ok) {
                     _events.emit(
                         DiagEvent.Toast(
@@ -538,7 +577,9 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             },
             onFailure = { err ->
                 appendLog("2101", err.localizedMessage ?: "خطای ارتباط", isError = true)
-                stopLivePolling()
+                if (!handleFatalTransportError(err)) {
+                    stopLivePolling()
+                }
                 false
             }
         )
@@ -575,7 +616,9 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             },
             onFailure = { err ->
                 appendLog(param.command, err.localizedMessage ?: "خطای ارتباط", isError = true)
-                stopLivePolling()
+                if (!handleFatalTransportError(err)) {
+                    stopLivePolling()
+                }
                 false
             }
         )
@@ -602,12 +645,14 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
 
             if (preferKwp) {
                 val kwp18 = scanKwpDtc18()
+                if (!client.isTransportOpen) return@launch
                 if (kwp18 != null) {
                     activeList = kwp18.filter { !it.isPending }
                     pendingList = kwp18.filter { it.isPending }
                     methodLabel = "KWP2000 (1800FF00)"
                 } else {
                     val kwp17 = scanKwpDtc17()
+                    if (!client.isTransportOpen) return@launch
                     if (kwp17 != null) {
                         activeList = kwp17
                         methodLabel = "KWP2000 (17FF00)"
@@ -618,11 +663,13 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             if (methodLabel == null) {
                 // Standard OBD-II MIL (0101), Active DTCs (03), Pending DTCs (07)
                 val milResp = client.sendCommand("0101", timeoutMs = 3000L)
+                milResp.exceptionOrNull()?.let { if (handleFatalTransportError(it)) return@launch }
                 val milRaw = milResp.getOrNull().orEmpty()
                 mil = if (milRaw.isNotBlank()) ObdProtocolParser.parseMilStatus(milRaw) else null
                 appendLog("0101", ObdProtocolParser.describeNegativeResponse(milRaw) ?: milRaw.ifBlank { "NO DATA" }, isError = mil == null)
 
                 val activeResp = client.sendCommand("03", timeoutMs = 4500L)
+                activeResp.exceptionOrNull()?.let { if (handleFatalTransportError(it)) return@launch }
                 val activeRaw = activeResp.getOrNull().orEmpty()
                 val activeObdOk = activeResp.isSuccess && !ObdProtocolParser.isErrorResponse(activeRaw)
                 appendLog("03", ObdProtocolParser.describeNegativeResponse(activeRaw) ?: activeRaw.ifBlank { "NO DATA" }, isError = !activeObdOk)
@@ -631,6 +678,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val pendingResp = client.sendCommand("07", timeoutMs = 4000L)
+                pendingResp.exceptionOrNull()?.let { if (handleFatalTransportError(it)) return@launch }
                 val pendingRaw = pendingResp.getOrNull().orEmpty()
                 val pendingObdOk = pendingResp.isSuccess && !ObdProtocolParser.isErrorResponse(pendingRaw)
                 appendLog("07", ObdProtocolParser.describeNegativeResponse(pendingRaw) ?: pendingRaw.ifBlank { "NO DATA" }, isError = !pendingObdOk)
@@ -642,12 +690,14 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     methodLabel = "OBD-II (03/07)"
                 } else if (!preferKwp) {
                     val kwp18 = scanKwpDtc18()
+                    if (!client.isTransportOpen) return@launch
                     if (kwp18 != null) {
                         activeList = kwp18.filter { !it.isPending }
                         pendingList = kwp18.filter { it.isPending }
                         methodLabel = "KWP2000 (1800FF00)"
                     } else {
                         val kwp17 = scanKwpDtc17()
+                        if (!client.isTransportOpen) return@launch
                         if (kwp17 != null) {
                             activeList = kwp17
                             methodLabel = "KWP2000 (17FF00)"
@@ -702,6 +752,11 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             timeoutMs = 4500L,
             onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
         )
+        resp.exceptionOrNull()?.let { err ->
+            appendLog("1800FF00", err.localizedMessage ?: "خطای ارتباط", isError = true)
+            handleFatalTransportError(err)
+            return null
+        }
         val raw = resp.getOrNull().orEmpty()
         val payload = ObdProtocolParser.stripKwpFrame(raw)
         val ok = resp.isSuccess && !ObdProtocolParser.isErrorResponse(raw) && payload.startsWith("58")
@@ -715,6 +770,11 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             timeoutMs = 4500L,
             onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
         )
+        resp.exceptionOrNull()?.let { err ->
+            appendLog("17FF00", err.localizedMessage ?: "خطای ارتباط", isError = true)
+            handleFatalTransportError(err)
+            return null
+        }
         val raw = resp.getOrNull().orEmpty()
         val payload = ObdProtocolParser.stripKwpFrame(raw)
         val ok = resp.isSuccess && !ObdProtocolParser.isErrorResponse(raw) && payload.startsWith("57")
@@ -743,9 +803,15 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     timeoutMs = 4500L,
                     onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
                 )
+                kwpResp.exceptionOrNull()?.let { err ->
+                    appendLog("14FF00", err.localizedMessage ?: "خطای ارتباط", isError = true)
+                    if (handleFatalTransportError(err)) return@launch
+                }
                 val kwpRaw = kwpResp.getOrNull().orEmpty()
                 val kwpOk = kwpResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(kwpRaw)
-                appendLog("14FF00", ObdProtocolParser.describeNegativeResponse(kwpRaw) ?: kwpRaw.ifBlank { "NO DATA" }, isError = !kwpOk)
+                if (kwpResp.isSuccess) {
+                    appendLog("14FF00", ObdProtocolParser.describeNegativeResponse(kwpRaw) ?: kwpRaw.ifBlank { "NO DATA" }, isError = !kwpOk)
+                }
                 if (kwpOk) {
                     cleared = true
                     method = "14FF00"
@@ -754,9 +820,15 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
 
             if (!cleared) {
                 val obdResp = client.sendCommand("04", timeoutMs = 4500L)
+                obdResp.exceptionOrNull()?.let { err ->
+                    appendLog("04", err.localizedMessage ?: "خطای ارتباط", isError = true)
+                    if (handleFatalTransportError(err)) return@launch
+                }
                 val obdRaw = obdResp.getOrNull().orEmpty()
                 val obdOk = obdResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(obdRaw)
-                appendLog("04", ObdProtocolParser.describeNegativeResponse(obdRaw) ?: obdRaw.ifBlank { "NO DATA" }, isError = !obdOk)
+                if (obdResp.isSuccess) {
+                    appendLog("04", ObdProtocolParser.describeNegativeResponse(obdRaw) ?: obdRaw.ifBlank { "NO DATA" }, isError = !obdOk)
+                }
                 if (obdOk) {
                     cleared = true
                     method = "04"
@@ -769,9 +841,15 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     timeoutMs = 4500L,
                     onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
                 )
+                kwpResp.exceptionOrNull()?.let { err ->
+                    appendLog("14FF00", err.localizedMessage ?: "خطای ارتباط", isError = true)
+                    if (handleFatalTransportError(err)) return@launch
+                }
                 val kwpRaw = kwpResp.getOrNull().orEmpty()
                 val kwpOk = kwpResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(kwpRaw)
-                appendLog("14FF00", ObdProtocolParser.describeNegativeResponse(kwpRaw) ?: kwpRaw.ifBlank { "NO DATA" }, isError = !kwpOk)
+                if (kwpResp.isSuccess) {
+                    appendLog("14FF00", ObdProtocolParser.describeNegativeResponse(kwpRaw) ?: kwpRaw.ifBlank { "NO DATA" }, isError = !kwpOk)
+                }
                 if (kwpOk) {
                     cleared = true
                     method = "14FF00"
@@ -864,6 +942,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 appendLog(cmd, err.localizedMessage ?: "خطای ارسال", isError = true)
+                handleFatalTransportError(err)
             }
         }
     }

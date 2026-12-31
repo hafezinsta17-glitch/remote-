@@ -60,8 +60,9 @@ class Elm327Client {
     private var lastKwpActivityMs: Long = 0L
 
     val isTransportOpen: Boolean
-        get() = (bluetoothSocket?.isConnected == true) ||
-            (wifiSocket?.isConnected == true && wifiSocket?.isClosed == false)
+        get() = inputStream != null && outputStream != null &&
+            ((bluetoothSocket?.isConnected == true) ||
+                (wifiSocket?.isConnected == true && wifiSocket?.isClosed == false))
 
     val hasActiveKwpSession: Boolean
         get() = activeKwpHeaderHex != null
@@ -231,6 +232,9 @@ class Elm327Client {
                     onLog = onLog
                 )
                 Result.success(info)
+            } catch (e: IOException) {
+                disconnect()
+                Result.failure(e)
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -283,6 +287,9 @@ class Elm327Client {
                     lastKwpActivityMs = System.currentTimeMillis()
                 }
                 Result.success(resp)
+            } catch (e: IOException) {
+                disconnect()
+                Result.failure(e)
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -411,14 +418,17 @@ class Elm327Client {
                     onLog("1081 (retry)", formatRespForLog(startSess), !sessOk)
                 }
 
-                // Step 3: Explicit ATFI Fast Init fallback
+                // Step 3: Explicit ATFI Fast Init fallback (skip retry if adapter reports unsupported)
                 if (!sessOk && !ObdProtocolParser.isNegativeResponse(startSess)) {
                     val fiResp = sendRawInternal("ATFI", timeoutMs = 3800L)
-                    onLog("ATFI (${header.shortFa})", fiResp.ifBlank { "(خالی)" }, ObdProtocolParser.isErrorResponse(fiResp))
-                    delay(120)
-                    startSess = sendRawInternal("1081", timeoutMs = 3000L)
-                    sessOk = ObdProtocolParser.isPositiveStartSession(startSess)
-                    onLog("1081 (ATFI)", formatRespForLog(startSess), !sessOk)
+                    val fiUnsupported = fiResp.contains("?") || ObdProtocolParser.isErrorResponse(fiResp)
+                    onLog("ATFI (${header.shortFa})", fiResp.ifBlank { "(خالی)" }, fiUnsupported)
+                    if (!fiUnsupported) {
+                        delay(120)
+                        startSess = sendRawInternal("1081", timeoutMs = 3000L)
+                        sessOk = ObdProtocolParser.isPositiveStartSession(startSess)
+                        onLog("1081 (ATFI)", formatRespForLog(startSess), !sessOk)
+                    }
                 }
 
                 // Step 4: Manual StartCommunication (81 -> C1) fallback
@@ -438,10 +448,18 @@ class Elm327Client {
                     activeKwpHeaderHex = header.headerHex
                     lastKwpActivityMs = System.currentTimeMillis()
 
-                    // Try reading KWP2000 live data block 2101 (SSAT H43M returns 90-byte 61 01 block!)
-                    val resp2101 = sendRawInternal("2101", timeoutMs = 4500L)
-                    val bytes2101 = ObdProtocolParser.parseKwp2101Payload(resp2101)
+                    // Brief settle delay after 1081 -> 50 81 before requesting 2101 (SSAT H43M 90-byte block)
+                    delay(150)
+                    var resp2101 = sendRawInternal("2101", timeoutMs = 4500L)
+                    var bytes2101 = ObdProtocolParser.parseKwp2101Payload(resp2101)
                     onLog("2101 [$stepLabel]", formatRespForLog(resp2101), bytes2101 == null)
+
+                    if (bytes2101 == null && !ObdProtocolParser.isNegativeResponse(resp2101)) {
+                        delay(180)
+                        resp2101 = sendRawInternal("2101", timeoutMs = 4500L)
+                        bytes2101 = ObdProtocolParser.parseKwp2101Payload(resp2101)
+                        onLog("2101 (retry)", formatRespForLog(resp2101), bytes2101 == null)
+                    }
 
                     // Read ECU identification via 1A80 (e.g. I4A11120----KH-H43M-1-12)
                     val resp1A80 = sendRawInternal("1A80", timeoutMs = 4000L)
@@ -640,6 +658,9 @@ class Elm327Client {
                         lastKwpActivityMs = System.currentTimeMillis()
                     }
                     Result.success(response)
+                } catch (e: IOException) {
+                    disconnect()
+                    Result.failure(e)
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
@@ -715,8 +736,12 @@ class Elm327Client {
         } catch (_: Exception) {
         }
 
-        out.write((command + "\r").toByteArray(Charsets.US_ASCII))
-        out.flush()
+        try {
+            out.write((command + "\r").toByteArray(Charsets.US_ASCII))
+            out.flush()
+        } catch (e: IOException) {
+            throw IOException("ارتباط با دیاگ قطع شد: ${e.message ?: "خطای ارسال"}", e)
+        }
 
         val sb = StringBuilder(128)
         val buffer = ByteArray(512)
@@ -725,12 +750,19 @@ class Elm327Client {
         while (System.currentTimeMillis() < deadline) {
             val available = try {
                 input.available()
-            } catch (_: IOException) {
-                throw IOException("ارتباط با دیاگ قطع شد.")
+            } catch (e: IOException) {
+                throw IOException("ارتباط با دیاگ قطع شد: ${e.message ?: "خطای دریافت"}", e)
             }
             if (available > 0) {
-                val read = input.read(buffer, 0, minOf(available, buffer.size))
-                if (read == -1) break
+                val read = try {
+                    input.read(buffer, 0, minOf(available, buffer.size))
+                } catch (e: IOException) {
+                    throw IOException("ارتباط با دیاگ قطع شد: ${e.message ?: "خطای دریافت"}", e)
+                }
+                if (read == -1) {
+                    if (sb.isEmpty()) throw IOException("ارتباط با دیاگ قطع شد.")
+                    break
+                }
                 val chunk = String(buffer, 0, read, Charsets.US_ASCII)
                 sb.append(chunk)
                 if (sb.indexOf('>') >= 0) break
