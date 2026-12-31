@@ -585,6 +585,7 @@ class Elm327Client {
             ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_10),
             ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.OBD_KWP),
             ProbeCandidate(ElmProtocol.KWP_FAST, ElmHeaderProfile.SSAT_KWP_7A),
+            ProbeCandidate(ElmProtocol.KWP_5BAUD, ElmHeaderProfile.SSAT_KWP_11),
             ProbeCandidate(ElmProtocol.KWP_5BAUD, ElmHeaderProfile.OBD_KWP),
             ProbeCandidate(ElmProtocol.ISO_9141, ElmHeaderProfile.ISO_9141_68),
             ProbeCandidate(ElmProtocol.AUTO, ElmHeaderProfile.OBD_KWP),

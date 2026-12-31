@@ -872,6 +872,32 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(terminalLogs = emptyList()) }
     }
 
+    fun formatLogsForCopy(): String {
+        val entries = _uiState.value.terminalLogs.asReversed()
+        if (entries.isEmpty()) return ""
+        val sb = StringBuilder()
+        val conn = _uiState.value.connectionState
+        sb.appendLine("=== KeyLess ELM327 / SSAT Log ===")
+        when (conn) {
+            is ElmConnectionState.Connected -> {
+                sb.appendLine("Status: Connected (${conn.adapterInfo} | ${conn.protocolLabel} | HDR:${conn.headerLabel}${conn.ecuId?.let { " | ID:$it" }.orEmpty()})")
+            }
+            is ElmConnectionState.Error -> sb.appendLine("Status: Error (${conn.messageFa})")
+            else -> sb.appendLine("Status: ${conn::class.simpleName}")
+        }
+        entries.forEach { entry ->
+            sb.appendLine("${entry.timestamp} > ${entry.command}")
+            sb.appendLine("${entry.timestamp} < ${entry.response}")
+        }
+        return sb.toString().trim()
+    }
+
+    fun notifyLogsCopied() {
+        viewModelScope.launch {
+            _events.emit(DiagEvent.Toast("لاگ ترمینال برای عیب‌یابی کپی شد."))
+        }
+    }
+
     private fun appendLog(command: String, response: String, isError: Boolean) {
         val entry = DiagnosticLogEntry(
             id = logCounter++,
@@ -881,7 +907,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             isError = isError
         )
         _uiState.update { state ->
-            state.copy(terminalLogs = (listOf(entry) + state.terminalLogs).take(120))
+            state.copy(terminalLogs = (listOf(entry) + state.terminalLogs).take(250))
         }
     }
 

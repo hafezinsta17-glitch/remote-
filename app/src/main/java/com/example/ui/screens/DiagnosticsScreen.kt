@@ -27,11 +27,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -68,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -119,10 +123,20 @@ fun DiagnosticsScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     val state by diagViewModel.uiState.collectAsStateWithLifecycle()
     var showClearDialog by remember { mutableStateOf(false) }
     var customCommand by remember { mutableStateOf("") }
     var kwpOnlyChanged by remember { mutableStateOf(false) }
+
+    val copyLogsToClipboard: () -> Unit = {
+        val text = diagViewModel.formatLogsForCopy()
+        if (text.isNotBlank()) {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("KeyLess ELM327 Log", text))
+            diagViewModel.notifyLogsCopied()
+        }
+    }
 
     val isConnected = state.connectionState is ElmConnectionState.Connected
 
@@ -362,13 +376,14 @@ fun DiagnosticsScreen(
                             TerminalControls(
                                 command = customCommand,
                                 isConnected = isConnected,
-                                hasLogs = state.terminalLogs.isNotEmpty(),
+                                logCount = state.terminalLogs.size,
                                 onCommandChange = { customCommand = it },
                                 onSend = { cmd ->
                                     diagViewModel.sendManualCommand(cmd)
                                     customCommand = ""
                                 },
                                 onQuickCommand = diagViewModel::sendManualCommand,
+                                onCopyLogs = copyLogsToClipboard,
                                 onClearLogs = diagViewModel::clearTerminalLogs
                             )
                         }
@@ -739,10 +754,11 @@ private fun FaultCodesControls(
 private fun TerminalControls(
     command: String,
     isConnected: Boolean,
-    hasLogs: Boolean,
+    logCount: Int,
     onCommandChange: (String) -> Unit,
     onSend: (String) -> Unit,
     onQuickCommand: (String) -> Unit,
+    onCopyLogs: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -816,21 +832,56 @@ private fun TerminalControls(
                     tint = if (isConnected && command.isNotBlank()) ElectricCyan else SlateMuted
                 )
             }
+        }
 
-            if (hasLogs) {
-                IconButton(
+        if (logCount > 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCopyLogs,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("diag_terminal_copy_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "کپی لاگ ترمینال",
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "کپی لاگ ترمینال ($logCount)",
+                        color = ElectricCyan,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
                     onClick = onClearLogs,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CockpitCard)
-                        .border(1.dp, CockpitOutline, RoundedCornerShape(14.dp))
-                        .testTag("diag_terminal_clear_button")
+                        .height(48.dp)
+                        .testTag("diag_terminal_clear_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CockpitOutline)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
                         contentDescription = "پاک کردن لاگ ترمینال",
-                        tint = SlateSilver
+                        tint = SlateSilver,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "پاک کردن",
+                        color = SlateSilver,
+                        maxLines = 1
                     )
                 }
             }
