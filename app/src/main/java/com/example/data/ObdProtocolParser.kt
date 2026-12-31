@@ -215,23 +215,68 @@ object ObdProtocolParser {
     }
 
     /**
-     * Decodes live parameters from Iranian SSAT H43M (`I4A11120----KH-H43M-1-12`) KWP2000 `21 01`
-     * 90-byte response payload (`61 01 <d[0]..d[89]>`).
+     * Finds the constant `0x14 0xEE` alignment anchor in SSAT H43M `21 01` payloads.
+     * Sits at index `60` on standard 90-byte Engine-ON frames, and shifts left (e.g. `48` or `56`)
+     * on Engine-OFF frames when leading zero injector bytes are collapsed.
+     */
+    private fun findKwp2101Anchor(bytes: List<Int>): Int {
+        if (bytes.size > 61 && bytes[60] == 0x14 && bytes[61] == 0xEE) return 60
+        val upper = minOf(64, bytes.size - 2)
+        for (i in 44..upper) {
+            if (bytes[i] == 0x14 && bytes[i + 1] == 0xEE) return i
+        }
+        return -1
+    }
+
+    /**
+     * Rejects shifted or truncated ELM327 v2.1 `21 01` frames on SSAT H43M before they pollute
+     * live gauges or changing-bytes logs. Supports both:
+     * - Engine ON (`d[1] = 0xBD`, >= 86B, `0x14 0xEE` at `d[60..61]`, `0x07 0x04` at `d[76..77]`)
+     * - Engine OFF (`d[1] = 0x3D`, >= 70B, `0x14 0xEE` anchor in `44..64`, `0x69 0x07 0x04` at `anchor+15..17`)
+     */
+    fun isValidKwp2101Frame(bytes: List<Int>, ecuId: String? = null): Boolean {
+        if (bytes.isEmpty()) return false
+        if (bytes[0] !in 40..280) return false
+        val d1 = bytes.getOrNull(1)
+        val isH43mLayout = ecuId?.contains("H43M", ignoreCase = true) == true || d1 == 0xBD || d1 == 0x3D
+        if (!isH43mLayout) return true
+        return when (d1) {
+            0xBD -> bytes.size >= 86 &&
+                bytes[60] == 0x14 && bytes[61] == 0xEE &&
+                bytes[76] == 0x07 && bytes[77] == 0x04
+            0x3D -> {
+                if (bytes.size < 70) return false
+                val anchor = findKwp2101Anchor(bytes)
+                anchor >= 44 &&
+                    anchor + 17 < bytes.size &&
+                    bytes[anchor + 15] == 0x69 &&
+                    bytes[anchor + 16] == 0x07 &&
+                    bytes[anchor + 17] == 0x04
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * Decodes live parameters from Iranian SSAT H43M (`I4A11120----KH-H43M-1-12`, speed-density MAP-only)
+     * KWP2000 `21 01` response payloads (`61 01 <d[0]..>`).
      *
-     * - `d[0] / 10.0` (Battery Voltage) is **VERIFIED** directly against `ATRV` across all captures.
-     * - Other channels are marked **ESTIMATED** based on physical correlation between moving (~2000–2293 rpm)
-     *   and stationary idle (~860–910 rpm) captures from the vehicle until cross-checked with a factory tool.
+     * Calibrated from 5 real sessions (moving 29 km/h, before fan, after fan cool-down, 3000 rpm hold, idle,
+     * and Engine OFF / key ON):
+     * - `d[0] / 10.0` (Battery Voltage) is **VERIFIED** directly against `ATRV`.
+     * - All other channels are marked **ESTIMATED** pending cross-check against a factory scan tool.
+     * - Note: This vehicle has **no MAF sensor** — only **MAP** (`d[10]`).
      */
     fun decodeKwp2101Parameters(bytes: List<Int>): List<KwpDecodedParam> {
         if (bytes.isEmpty()) return emptyList()
-        val list = ArrayList<KwpDecodedParam>(12)
+        val list = ArrayList<KwpDecodedParam>(19)
 
         fun u16Le(idx: Int): Int? {
-            if (idx + 1 >= bytes.size) return null
+            if (idx < 0 || idx + 1 >= bytes.size) return null
             return bytes[idx] or (bytes[idx + 1] shl 8)
         }
 
-        // d[0] / 10 -> Battery voltage (verified against ATRV across 7/7 captures)
+        // d[0] / 10 -> Battery voltage (verified against ATRV across all captures)
         val vbat = bytes[0] / 10f
         if (vbat in 4.0f..28.0f) {
             list.add(
@@ -248,7 +293,26 @@ object ObdProtocolParser {
             )
         }
 
-        // d[19..20] LE16 -> Engine RPM (860–910 idle vs 1991–2293 moving)
+        // d[1] bit 7 (0x80): 0xBD = Engine Running, 0x3D = Engine OFF (key ON)
+        val d1 = bytes.getOrNull(1)
+        val isEngineOff = d1 == 0x3D
+        if (d1 == 0xBD || d1 == 0x3D) {
+            val running = (d1 and 0x80) != 0
+            list.add(
+                KwpDecodedParam(
+                    key = "engine_running",
+                    labelFa = "وضعیت روشن بودن",
+                    byteOffset = "d[1]",
+                    value = if (running) 1f else 0f,
+                    formattedValue = if (running) "روشن" else "خاموش",
+                    unit = "",
+                    confidence = KwpConfidence.ESTIMATED,
+                    health = ParamHealth.NORMAL
+                )
+            )
+        }
+
+        // d[19..20] LE16 -> Engine RPM (0 off, 821–900 idle, 2787–2905 at 3000 rpm hold, 3340 peak blip)
         u16Le(19)?.takeIf { it in 0..9000 }?.let { rpm ->
             val v = rpm.toFloat()
             list.add(
@@ -265,7 +329,7 @@ object ObdProtocolParser {
             )
         }
 
-        // d[21..22] LE16 -> Target idle RPM (856–863 stationary vs 1050 rolling anti-stall)
+        // d[21..22] LE16 -> Target idle RPM (drops 863 -> 850 as engine warms; 1050 rolling anti-stall)
         u16Le(21)?.takeIf { it in 0..4000 }?.let { tgt ->
             list.add(
                 KwpDecodedParam(
@@ -281,7 +345,7 @@ object ObdProtocolParser {
             )
         }
 
-        // d[18] -> Vehicle speed (0 stationary, 29–31 at ~2000–2293 rpm in 2nd gear)
+        // d[18] -> Vehicle speed (0 stationary, 29–31 when moving in 2nd gear)
         bytes.getOrNull(18)?.let { spd ->
             val v = spd.toFloat()
             list.add(
@@ -298,16 +362,17 @@ object ObdProtocolParser {
             )
         }
 
-        // d[4] - 40 -> Coolant temperature (82°C -> 63–64°C after 42 min cooldown)
-        bytes.getOrNull(4)?.let { raw ->
-            val tempC = raw - 40
+        // d[5] - 58 -> Coolant temperature (77°C moving, 88°C idle, 97°C fan ON / off, 94°C after fan, 101°C at 3000 rpm peak).
+        // Companion byte d[4] is the inverted NTC reading (moves opposite to d[5], d[4]+d[5] ≈ 246..257).
+        bytes.getOrNull(5)?.let { raw ->
+            val tempC = raw - 58
             if (tempC in -40..150) {
                 val v = tempC.toFloat()
                 list.add(
                     KwpDecodedParam(
                         key = "coolant",
                         labelFa = "دمای آب موتور",
-                        byteOffset = "d[4]",
+                        byteOffset = "d[5]",
                         value = v,
                         formattedValue = tempC.toString(),
                         unit = "°C",
@@ -318,7 +383,7 @@ object ObdProtocolParser {
             }
         }
 
-        // d[2] - 40 -> Intake air temperature (28–33°C across captures)
+        // d[2] - 40 -> Intake air temperature (24–33°C; d[3] = 243 - d[2] exact complement)
         bytes.getOrNull(2)?.let { raw ->
             val iatC = raw - 40
             if (iatC in -40..120) {
@@ -338,91 +403,212 @@ object ObdProtocolParser {
             }
         }
 
-        // d[11..12] LE16 / 100 -> Air mass flow (3.30–3.41 g/s idle vs 11.05–11.64 g/s moving)
-        u16Le(11)?.let { raw ->
-            val maf = raw / 100f
+        // d[10] * 0.48 -> Manifold Absolute Pressure (MAP kPa).
+        // Calibrated across Engine OFF (211 -> ~101.3 kPa barometric) and running states
+        // (33.6–37.0 kPa idle, 19.2 decel, 25.9 at 3000 rpm unloaded, 38.4 driving, 49.0 blip).
+        // Speed-density ECU: no MAF sensor.
+        bytes.getOrNull(10)?.let { raw ->
+            val mapKpa = raw * 0.48f
             list.add(
                 KwpDecodedParam(
-                    key = "airflow",
-                    labelFa = "جریان هوا (MAF)",
-                    byteOffset = "d[11..12]",
-                    value = maf,
-                    formattedValue = String.format(Locale.US, "%.2f", maf),
-                    unit = "g/s",
+                    key = "map",
+                    labelFa = "فشار منیفولد (MAP)",
+                    byteOffset = "d[10]",
+                    value = mapKpa,
+                    formattedValue = String.format(Locale.US, "%.1f", mapKpa),
+                    unit = "kPa",
                     confidence = KwpConfidence.ESTIMATED,
-                    health = evaluateHealth(SsatParamId.MAF, maf)
+                    health = evaluateHealth(SsatParamId.MAP, mapKpa)
                 )
             )
         }
 
-        // d[13..14] LE16 / 1000 -> Injector pulse width candidate (3.95–4.25 ms idle vs 4.19–4.57 ms moving)
-        u16Le(13)?.let { raw ->
-            val ms = raw / 1000f
+        // d[7] -> Exact throttle opening angle (0..90°), computed by ECU as d[6] - d[9] (d[9]=22 closed baseline).
+        // Confirmed from real Engine-OFF sweep: 0° released -> 45..53° mid -> 75° -> 90° (0x5A) pegged at WOT
+        // even while raw ADC d[6] jittered 111..112.
+        bytes.getOrNull(7)?.let { raw ->
+            val deg = raw.coerceIn(0, 90)
+            val pct = (deg * 100f) / 90f
             list.add(
                 KwpDecodedParam(
-                    key = "inj_pw",
-                    labelFa = "زمان پاشش سوخت",
-                    byteOffset = "d[13..14]",
-                    value = ms,
-                    formattedValue = String.format(Locale.US, "%.2f", ms),
+                    key = "tps",
+                    labelFa = "درصد دریچه گاز (TPS)",
+                    byteOffset = "d[7]",
+                    value = pct,
+                    formattedValue = String.format(Locale.US, "%.1f", pct),
+                    unit = "%",
+                    confidence = KwpConfidence.VERIFIED,
+                    health = ParamHealth.NORMAL
+                )
+            )
+            list.add(
+                KwpDecodedParam(
+                    key = "tps_deg",
+                    labelFa = "زاویه دریچه گاز",
+                    byteOffset = "d[7] (d[6]-d[9])",
+                    value = deg.toFloat(),
+                    formattedValue = deg.toString(),
+                    unit = "°",
+                    confidence = KwpConfidence.VERIFIED,
+                    health = ParamHealth.NORMAL
+                )
+            )
+        }
+
+        val anchor = findKwp2101Anchor(bytes)
+        val tailAligned = anchor == 60
+        val collapsedZeroInjectors = !tailAligned && isEngineOff &&
+            bytes.size >= 38 && (33..37).all { bytes[it] == 0 }
+
+        // d[33..40] (4 × LE16 × 0.004 ms = 4 µs/bit) -> Separate injector pulse width per cylinder.
+        // Idle: ~2.72–3.04 ms | 3000 rpm unloaded: ~2.24–2.26 ms | Decel: ~1.31–1.78 ms | Moving: ~3.64–3.70 ms | Blip: ~5.39–6.41 ms | Off: 0.00 ms
+        val cylOffsets = listOf(
+            Triple("inj_c1", "انژکتور سیلندر ۱", 33),
+            Triple("inj_c2", "انژکتور سیلندر ۲", 35),
+            Triple("inj_c3", "انژکتور سیلندر ۳", 37),
+            Triple("inj_c4", "انژکتور سیلندر ۴", 39)
+        )
+        if (tailAligned) {
+            for ((key, label, offset) in cylOffsets) {
+                u16Le(offset)?.let { raw ->
+                    val ms = raw * 0.004f
+                    list.add(
+                        KwpDecodedParam(
+                            key = key,
+                            labelFa = label,
+                            byteOffset = "d[$offset..${offset + 1}]",
+                            value = ms,
+                            formattedValue = String.format(Locale.US, "%.2f", ms),
+                            unit = "ms",
+                            confidence = KwpConfidence.ESTIMATED,
+                            health = ParamHealth.UNKNOWN
+                        )
+                    )
+                }
+            }
+
+            // d[41..42] LE16 × 0.004 ms -> Reference / combined injector pulse width (~0.24 ms above cylinder average at steady state)
+            u16Le(41)?.let { raw ->
+                val ms = raw * 0.004f
+                list.add(
+                    KwpDecodedParam(
+                        key = "inj_ref",
+                        labelFa = "پاشش مرجع / میانگین",
+                        byteOffset = "d[41..42]",
+                        value = ms,
+                        formattedValue = String.format(Locale.US, "%.2f", ms),
+                        unit = "ms",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = ParamHealth.UNKNOWN
+                    )
+                )
+            }
+        } else if (collapsedZeroInjectors) {
+            for ((key, label, _) in cylOffsets) {
+                list.add(
+                    KwpDecodedParam(
+                        key = key,
+                        labelFa = label,
+                        byteOffset = "d[33..37]",
+                        value = 0f,
+                        formattedValue = "0.00",
+                        unit = "ms",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = ParamHealth.NORMAL
+                    )
+                )
+            }
+            list.add(
+                KwpDecodedParam(
+                    key = "inj_ref",
+                    labelFa = "پاشش مرجع / میانگین",
+                    byteOffset = "d[33..37]",
+                    value = 0f,
+                    formattedValue = "0.00",
                     unit = "ms",
                     confidence = KwpConfidence.ESTIMATED,
-                    health = ParamHealth.UNKNOWN
+                    health = ParamHealth.NORMAL
                 )
             )
         }
 
-        // d[62] -> Throttle / load raw index (17–18 idle vs 101–111 moving)
-        bytes.getOrNull(62)?.let { raw ->
-            list.add(
-                KwpDecodedParam(
-                    key = "load_raw",
-                    labelFa = "شاخص بار / دریچه",
-                    byteOffset = "d[62]",
-                    value = raw.toFloat(),
-                    formattedValue = raw.toString(),
-                    unit = "raw",
-                    confidence = KwpConfidence.ESTIMATED,
-                    health = ParamHealth.UNKNOWN
+        // Tail fields anchored relative to 0x14 0xEE so compressed Engine-OFF frames stay aligned.
+        val tailBase = if (anchor >= 44) anchor else -1
+        if (tailBase >= 44) {
+            val modeIdx = tailBase + 11 // d[71] on standard 90B frames
+            bytes.getOrNull(modeIdx)?.let { flag ->
+                val modeText = when {
+                    isEngineOff && (flag == 0x01 || flag == 0x00) -> "موتور خاموش"
+                    flag == 0x04 -> "درجا"
+                    flag == 0x08 -> "زیر گاز"
+                    flag == 0x00 -> "دکلراسیون"
+                    flag == 0x01 -> "موتور خاموش"
+                    else -> "0x${String.format(Locale.US, "%02X", flag)}"
+                }
+                list.add(
+                    KwpDecodedParam(
+                        key = "engine_mode",
+                        labelFa = "وضعیت موتور",
+                        byteOffset = "d[$modeIdx]",
+                        value = flag.toFloat(),
+                        formattedValue = modeText,
+                        unit = "",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = if (flag in setOf(0x00, 0x01, 0x04, 0x08)) ParamHealth.NORMAL else ParamHealth.UNKNOWN
+                    )
                 )
-            )
-        }
+            }
 
-        // d[72..73] LE16 -> Reference / sensor voltage (785–811 mV steady across captures)
-        u16Le(72)?.let { mv ->
-            list.add(
-                KwpDecodedParam(
-                    key = "ref_mv",
-                    labelFa = "ولتاژ سنسور / مرجع",
-                    byteOffset = "d[72..73]",
-                    value = mv.toFloat(),
-                    formattedValue = mv.toString(),
-                    unit = "mV",
-                    confidence = KwpConfidence.ESTIMATED,
-                    health = ParamHealth.UNKNOWN
+            // d[69] -> Warm-up / fan / closed-loop state flag (0 in cooler / Engine-OFF captures, 1 in warm/fan sessions)
+            val warmIdx = tailBase + 9
+            bytes.getOrNull(warmIdx)?.let { flag ->
+                list.add(
+                    KwpDecodedParam(
+                        key = "warm_flag",
+                        labelFa = "پرچم دما / فن؟",
+                        byteOffset = "d[$warmIdx]",
+                        value = flag.toFloat(),
+                        formattedValue = if (flag != 0) "فعال (1)" else "غیرفعال (0)",
+                        unit = "",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = ParamHealth.UNKNOWN
+                    )
                 )
-            )
-        }
+            }
 
-        // d[33..40] (4 × LE16) -> 4-cylinder balanced channel average (689–746 idle vs 830–919 moving)
-        if (bytes.size > 40) {
-            val c1 = u16Le(33) ?: 0
-            val c2 = u16Le(35) ?: 0
-            val c3 = u16Le(37) ?: 0
-            val c4 = u16Le(39) ?: 0
-            val avg = (c1 + c2 + c3 + c4) / 4f
-            list.add(
-                KwpDecodedParam(
-                    key = "cyl_avg",
-                    labelFa = "میانگین ۴ سیلندر",
-                    byteOffset = "d[33..40]",
-                    value = avg,
-                    formattedValue = String.format(Locale.US, "%.0f", avg),
-                    unit = "raw",
-                    confidence = KwpConfidence.ESTIMATED,
-                    health = ParamHealth.UNKNOWN
+            // d[62] -> Combined RPM/load/pressure index (16–20 idle, 39 blip, 91–97 free-rev, 101–111 driving, 120–121 Engine OFF)
+            val loadIdx = tailBase + 2
+            bytes.getOrNull(loadIdx)?.let { raw ->
+                list.add(
+                    KwpDecodedParam(
+                        key = "load_raw",
+                        labelFa = "شاخص بار / گشتاور",
+                        byteOffset = "d[$loadIdx]",
+                        value = raw.toFloat(),
+                        formattedValue = raw.toString(),
+                        unit = "raw",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = ParamHealth.UNKNOWN
+                    )
                 )
-            )
+            }
+
+            // d[72..73] LE16 -> Reference / sensor voltage (786–837 mV running, 890 mV Engine OFF)
+            val refIdx = tailBase + 12
+            u16Le(refIdx)?.takeIf { it in 500..1500 }?.let { mv ->
+                list.add(
+                    KwpDecodedParam(
+                        key = "ref_mv",
+                        labelFa = "ولتاژ سنسور / مرجع",
+                        byteOffset = "d[$refIdx..${refIdx + 1}]",
+                        value = mv.toFloat(),
+                        formattedValue = mv.toString(),
+                        unit = "mV",
+                        confidence = KwpConfidence.ESTIMATED,
+                        health = ParamHealth.UNKNOWN
+                    )
+                )
+            }
         }
 
         return list
@@ -431,6 +617,7 @@ object ObdProtocolParser {
     /**
      * Maps the primary decoded KWP2000 `21 01` channels into [SsatParameterReading] entries
      * so cockpit arc gauges stay live when standard OBD-II `01xx` PIDs are unsupported.
+     * Note: Deliberately omits [SsatParamId.MAF] since SSAT H43M is MAP-only.
      */
     fun decodeKwp2101Readings(
         bytes: List<Int>,
@@ -444,7 +631,8 @@ object ObdProtocolParser {
                 "speed" -> SsatParamId.VEHICLE_SPEED
                 "coolant" -> SsatParamId.COOLANT_TEMP
                 "iat" -> SsatParamId.IAT
-                "airflow" -> SsatParamId.MAF
+                "map" -> SsatParamId.MAP
+                "tps" -> SsatParamId.TPS
                 else -> null
             } ?: return@forEach
             result[targetId] = buildReading(targetId, p.value, timestampMillis)
@@ -456,11 +644,24 @@ object ObdProtocolParser {
         val byKey = decodeKwp2101Parameters(bytes).associateBy { it.key }
         val parts = mutableListOf<String>()
         byKey["vbat"]?.let { parts.add("${it.formattedValue}V") }
+        if (byKey["engine_running"]?.value == 0f) parts.add("OFF")
         byKey["rpm"]?.let { parts.add("~${it.formattedValue}rpm") }
         byKey["speed"]?.let { parts.add("~${it.formattedValue}km/h") }
         byKey["coolant"]?.let { parts.add("~${it.formattedValue}°C") }
         byKey["iat"]?.let { parts.add("IAT~${it.formattedValue}°C") }
-        byKey["airflow"]?.let { parts.add("MAF~${it.formattedValue}g/s") }
+        byKey["map"]?.let { parts.add("MAP~${it.formattedValue}kPa") }
+        val tpsDeg = byKey["tps_deg"]?.formattedValue
+        val tpsPct = byKey["tps"]?.formattedValue
+        if (tpsDeg != null && tpsPct != null) {
+            parts.add("TPS=${tpsDeg}°(${tpsPct}%)")
+        }
+        val c1 = byKey["inj_c1"]?.formattedValue
+        val c2 = byKey["inj_c2"]?.formattedValue
+        val c3 = byKey["inj_c3"]?.formattedValue
+        val c4 = byKey["inj_c4"]?.formattedValue
+        if (c1 != null && c2 != null && c3 != null && c4 != null) {
+            parts.add("INJ[$c1,$c2,$c3,$c4]ms")
+        }
         return parts.joinToString(" | ")
     }
 
@@ -490,29 +691,32 @@ object ObdProtocolParser {
 
     /**
      * Formats a compact diagnostic report of all changing raw `21 01` bytes across [history]
-     * for offline parameter calibration and reverse-engineering.
+     * for offline parameter calibration and reverse-engineering, skipping shifted/corrupted frames.
      */
     fun formatKwpChangingBytesReport(
         ecuId: String?,
         history: List<Kwp2101HistoryEntry>
     ): String {
         if (history.isEmpty()) return ""
-        val latest = history.last()
-        val changing = getKwpChangingIndices(history)
+        val validHistory = history.filter { isValidKwp2101Frame(it.bytes, ecuId) }.ifEmpty { history }
+        val skippedCount = history.size - validHistory.size
+        val latest = validHistory.last()
+        val changing = getKwpChangingIndices(validHistory)
         val sb = StringBuilder()
 
         sb.appendLine("=== KeyLess SSAT 2101 Changing Bytes Log ===")
         sb.append("ECU: ${ecuId?.takeIf { it.isNotBlank() } ?: "Unknown"}")
-        sb.append(" | Frames: ${history.size}")
+        sb.append(" | Frames: ${validHistory.size}")
+        if (skippedCount > 0) sb.append(" (skipped $skippedCount shifted)")
         sb.appendLine(" | Changing: ${changing.size}/${latest.bytes.size}")
 
-        if (history.size < 2 || changing.isEmpty()) {
+        if (validHistory.size < 2 || changing.isEmpty()) {
             sb.appendLine("Note: No byte variation detected across recorded frames yet. Keep live polling on while revving or warming up.")
         } else {
             sb.appendLine()
             sb.appendLine("[Summary: min..max | values]")
             for (idx in changing) {
-                val vals = history.mapNotNull { it.bytes.getOrNull(idx) }
+                val vals = validHistory.mapNotNull { it.bytes.getOrNull(idx) }
                 val minV = vals.minOrNull() ?: continue
                 val maxV = vals.maxOrNull() ?: continue
                 val preview = vals.takeLast(12).joinToString(",")
@@ -525,13 +729,13 @@ object ObdProtocolParser {
                 )
             }
 
-            // Include aligned LE16 summaries for consecutive changing byte pairs (useful for RPM/MAF/inj/cyl)
+            // Include aligned LE16 summaries for consecutive changing byte pairs (useful for RPM/MAP/inj)
             val pairStarts = changing.filter { idx -> (idx + 1) in changing }
             if (pairStarts.isNotEmpty()) {
                 sb.appendLine()
                 sb.appendLine("[LE16 pairs among changing bytes]")
                 for (idx in pairStarts) {
-                    val vals = history.mapNotNull { entry ->
+                    val vals = validHistory.mapNotNull { entry ->
                         if (idx + 1 < entry.bytes.size) entry.bytes[idx] or (entry.bytes[idx + 1] shl 8) else null
                     }
                     if (vals.isNotEmpty()) {
@@ -551,7 +755,7 @@ object ObdProtocolParser {
 
             sb.appendLine()
             sb.appendLine("[Frames - changing bytes only]")
-            history.takeLast(25).forEach { entry ->
+            validHistory.takeLast(25).forEach { entry ->
                 val vStr = entry.batteryVoltageAtrv?.let { String.format(Locale.US, " ATRV=%.1fV", it) }.orEmpty()
                 val body = changing.mapNotNull { idx ->
                     entry.bytes.getOrNull(idx)?.let { v -> "d[$idx]=$v" }

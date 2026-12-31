@@ -333,9 +333,12 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 now
             )
         }
-        val initialSnapshot = if (info.initialKwp2101Bytes.isNotEmpty()) {
+        val validInitialBytes = info.initialKwp2101Bytes.takeIf {
+            it.isNotEmpty() && ObdProtocolParser.isValidKwp2101Frame(it, info.ecuId)
+        }.orEmpty()
+        val initialSnapshot = if (validInitialBytes.isNotEmpty()) {
             Kwp2101Snapshot(
-                bytes = info.initialKwp2101Bytes,
+                bytes = validInitialBytes,
                 previousBytes = emptyList(),
                 rawHex = info.initialKwp2101Raw,
                 pollCount = 1,
@@ -344,17 +347,17 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
-        val kwpDecodedReadings = if (info.initialKwp2101Bytes.isNotEmpty()) {
-            ObdProtocolParser.decodeKwp2101Readings(info.initialKwp2101Bytes, now)
+        val kwpDecodedReadings = if (validInitialBytes.isNotEmpty()) {
+            ObdProtocolParser.decodeKwp2101Readings(validInitialBytes, now)
         } else {
             emptyMap()
         }
-        val initialHistoryEntry = if (info.initialKwp2101Bytes.isNotEmpty()) {
+        val initialHistoryEntry = if (validInitialBytes.isNotEmpty()) {
             Kwp2101HistoryEntry(
                 pollCount = 1,
                 timestamp = timeFormat.format(Date(now)),
                 batteryVoltageAtrv = info.batteryVoltage,
-                bytes = info.initialKwp2101Bytes
+                bytes = validInitialBytes
             )
         } else {
             null
@@ -584,6 +587,12 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             onSuccess = { raw ->
                 val bytes = ObdProtocolParser.parseKwp2101Payload(raw)
                 if (bytes != null && bytes.isNotEmpty()) {
+                    if (!ObdProtocolParser.isValidKwp2101Frame(bytes, _uiState.value.ecuId)) {
+                        if (logRaw) {
+                            appendLog("2101", "فریم ناقص یا شیفت‌خورده (${bytes.size}B) نادیده گرفته شد.", isError = true)
+                        }
+                        return@fold false
+                    }
                     val now = System.currentTimeMillis()
                     val decodedReadings = ObdProtocolParser.decodeKwp2101Readings(bytes, now)
                     var count = 1
@@ -974,6 +983,10 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else if (!isErr && cmd == "2101") {
                     ObdProtocolParser.parseKwp2101Payload(response)?.let { bytes ->
+                        if (!ObdProtocolParser.isValidKwp2101Frame(bytes, _uiState.value.ecuId)) {
+                            appendLog("2101", "فریم ناقص یا شیفت‌خورده (${bytes.size}B) نادیده گرفته شد.", isError = true)
+                            return@let
+                        }
                         val now = System.currentTimeMillis()
                         val decodedReadings = ObdProtocolParser.decodeKwp2101Readings(bytes, now)
                         _uiState.update { state ->
