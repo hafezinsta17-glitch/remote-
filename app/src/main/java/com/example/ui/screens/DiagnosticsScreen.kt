@@ -83,6 +83,7 @@ import com.example.model.ElmConnectionState
 import com.example.model.SsatParamId
 import com.example.ui.components.DtcCodeCard
 import com.example.ui.components.ElmConnectionCard
+import com.example.ui.components.Kwp2101LivePanel
 import com.example.ui.components.SsatArcGauge
 import com.example.ui.components.SsatParamCard
 import com.example.ui.components.TerminalLogRow
@@ -106,9 +107,9 @@ import com.example.viewmodel.DiagUiState
 import com.example.viewmodel.DiagViewModel
 
 private val QUICK_COMMANDS = listOf(
-    "ATZ", "ATRV", "ATDP", "ATSP5", "ATFI", "81", "1081", "0100", "0101", "010C",
-    "03", "07", "1800FF00", "17FF00", "14FF00", "2101", "2180", "3E",
-    "ATSH8110F1", "ATSH8111F1", "ATSHC133F1"
+    "ATZ", "ATI", "ATRV", "ATDP", "ATSP5", "ATSH8111F1", "ATH1", "ATS1",
+    "1081", "1A80", "2101", "1800FF00", "17FF00", "14FF00",
+    "0100", "0101", "010C", "03", "07", "3E", "ATFI", "ATSH8110F1", "ATSHC133F1"
 )
 
 @Composable
@@ -121,6 +122,7 @@ fun DiagnosticsScreen(
     val state by diagViewModel.uiState.collectAsStateWithLifecycle()
     var showClearDialog by remember { mutableStateOf(false) }
     var customCommand by remember { mutableStateOf("") }
+    var kwpOnlyChanged by remember { mutableStateOf(false) }
 
     val isConnected = state.connectionState is ElmConnectionState.Connected
 
@@ -189,11 +191,25 @@ fun DiagnosticsScreen(
                             }
                         }
 
-                        if (!isConnected && state.liveReadings.isEmpty()) {
+                        if (!isConnected && state.liveReadings.isEmpty() && state.kwp2101Snapshot == null) {
                             item(key = "live_empty") {
                                 EmptyConnectionBanner(
                                     title = "آداپتور ELM327 متصل نیست",
-                                    body = "برای نمایش زنده دور موتور، دمای آب، فشار منیفولد، زاویه دریچه گاز، آوانس جرقه و سایر پارامترهای ECU (SSAT)، ابتدا آداپتور را به پورت OBD خودرو وصل کرده و از بخش بالا متصل شوید."
+                                    body = "برای نمایش زنده پارامترهای ECU (SSAT)، ابتدا آداپتور را به پورت OBD خودرو وصل کرده و از بخش بالا متصل شوید. هدر پیش‌فرض برای SSAT H43M روی 81 11 F1 تنظیم شده است."
+                                )
+                            }
+                        } else if (state.kwp2101Active && state.kwp2101Snapshot != null) {
+                            item(key = "kwp_voltage_card") {
+                                SsatParamCard(
+                                    param = SsatParamId.BATTERY_VOLTAGE,
+                                    reading = state.liveReadings[SsatParamId.BATTERY_VOLTAGE]
+                                )
+                            }
+                            item(key = "kwp_2101_panel") {
+                                Kwp2101LivePanel(
+                                    snapshot = state.kwp2101Snapshot!!,
+                                    onlyChanged = kwpOnlyChanged,
+                                    onToggleOnlyChanged = { kwpOnlyChanged = it }
                                 )
                             }
                         } else {

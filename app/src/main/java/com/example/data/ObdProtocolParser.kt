@@ -34,7 +34,7 @@ object ObdProtocolParser {
     }
 
     fun isNegativeResponse(raw: String): Boolean {
-        val hex = normalizeHex(raw)
+        val hex = stripKwpFrame(raw)
         // KWP2000 / UDS negative response frame: 7F <service> <nrc>
         // Ignore pure "7F xx 78" (Response Pending) only if followed by a real positive response
         if (hex.startsWith("7F") && hex.length >= 6) {
@@ -46,7 +46,7 @@ object ObdProtocolParser {
     }
 
     fun describeNegativeResponse(raw: String): String? {
-        val hex = normalizeHex(raw)
+        val hex = stripKwpFrame(raw)
         if (!hex.startsWith("7F") || hex.length < 6) return null
         val sid = hex.substring(2, 4)
         val nrc = hex.substring(4, 6)
@@ -68,16 +68,22 @@ object ObdProtocolParser {
         return "7F $sid $nrc — $reason"
     }
 
+    fun isPositiveStartSession(raw: String): Boolean {
+        if (isErrorResponse(raw)) return false
+        val payload = stripKwpFrame(raw)
+        return payload.startsWith("5081") || payload.startsWith("50")
+    }
+
     fun isPositiveEcuResponse(raw: String): Boolean {
         val cleaned = raw.uppercase(Locale.US).trim()
         if (cleaned.isEmpty() || isErrorResponse(cleaned)) return false
-        val hex = normalizeHex(cleaned)
+        val hex = stripKwpFrame(cleaned)
         if (hex.length < 2) return false
         val first = hex.substring(0, 2)
         // Positive OBD-II / KWP2000 response service IDs:
         // 41 (Mode 01), 43/47 (DTC), 44 (Clear), 50 (StartSession),
-        // 57/58 (KWP DTC), 54 (KWP Clear), 61 (Mode 21), 7E (TesterPresent), C1 (StartComm)
-        return first in setOf("41", "43", "44", "47", "50", "54", "57", "58", "61", "7E", "C1") ||
+        // 57/58 (KWP DTC), 54 (KWP Clear), 5A (ReadEcuId), 61 (Mode 21), 7E (TesterPresent), C1 (StartComm)
+        return first in setOf("41", "43", "44", "47", "50", "54", "57", "58", "5A", "61", "7E", "C1") ||
             hex.contains("4100") || hex.contains("410C") || hex.contains("4105")
     }
 
@@ -96,6 +102,98 @@ object ObdProtocolParser {
         // Strip leading KWP2000 "7F xx 78" ResponsePending preface only if a real reply follows it
         val stripped = rawHex.replace(Regex("^(7F[0-9A-F]{2}78)+"), "")
         return if (stripped.isNotEmpty()) stripped else rawHex
+    }
+
+    /**
+     * Strips KWP2000 (ISO 14230-2) physical frame header (when ATH1 is enabled) and trailing checksum:
+     *  - Short header (0x81..0xBF): `<fmt> <tgt> <src> <len bytes payload> <cks>`
+     *  - Long header (0x80): `<80> <tgt> <src> <len> <len bytes payload> <cks>`
+     * Returns the inner diagnostic payload hex (e.g. `5081`, `58011661E1`, `6101...`, `5A80...`).
+     * Falls back to [normalizeHex] when headers are off (ATH0) or frame is already unwrapped.
+     */
+    fun stripKwpFrame(raw: String): String {
+        val hex = normalizeHex(raw)
+        if (hex.length < 8) return hex
+        val fmt = hex.substring(0, 2).toIntOrNull(16) ?: return hex
+
+        // Long 4-byte header: 80 <tgt> <src> <len> <payload...> [cks]
+        if (fmt == 0x80 && hex.length >= 10) {
+            val payloadLenBytes = hex.substring(6, 8).toIntOrNull(16) ?: return hex
+            val payloadStart = 8
+            val payloadEnd = payloadStart + payloadLenBytes * 2
+            if (payloadLenBytes > 0 && hex.length >= payloadEnd) {
+                return hex.substring(payloadStart, payloadEnd)
+            }
+            // Slightly truncated frame: strip 4-byte header only if it starts with a known KWP response SID
+            val rest = hex.substring(payloadStart)
+            if (rest.length >= 4 && rest.substring(0, 2) in setOf("50", "54", "57", "58", "5A", "61", "7E", "7F")) {
+                return rest
+            }
+        }
+
+        // Short 3-byte header: 81..BF <tgt> <src> <payload...> [cks]
+        if (fmt in 0x81..0xBF) {
+            val payloadLenBytes = fmt and 0x3F
+            val payloadStart = 6
+            val payloadEnd = payloadStart + payloadLenBytes * 2
+            if (payloadLenBytes > 0 && hex.length >= payloadEnd && hex.length <= payloadEnd + 4) {
+                return hex.substring(payloadStart, payloadEnd)
+            }
+        }
+
+        return hex
+    }
+
+    /**
+     * Extracts readable ASCII ECU identification string from KWP2000 `1A 80` (`5A 80 ...`) reply,
+     * e.g. `I4A11120----KH-H43M-1-12` on Iranian SSAT H43M ECUs.
+     */
+    fun extractKwpEcuId(raw: String): String? {
+        if (isErrorResponse(raw)) return null
+        val payload = stripKwpFrame(raw)
+        val idx5A80 = payload.indexOf("5A80")
+        val idx5A = if (idx5A80 >= 0) idx5A80 + 4 else {
+            val i = payload.indexOf("5A")
+            if (i >= 0) i + 4 else return null
+        }
+        if (idx5A >= payload.length) return null
+
+        val sb = StringBuilder()
+        var i = idx5A
+        while (i + 1 < payload.length) {
+            val b = payload.substring(i, i + 2).toIntOrNull(16) ?: break
+            if (b in 0x20..0x7E) {
+                sb.append(b.toChar())
+            } else if (sb.isNotEmpty() && sb.last() != ' ') {
+                sb.append(' ')
+            }
+            i += 2
+        }
+        val tokens = sb.toString()
+            .split(' ')
+            .map { it.trim() }
+            .filter { it.length >= 4 && it.any { ch -> ch.isLetterOrDigit() } }
+        return tokens.maxByOrNull { it.length }
+    }
+
+    /**
+     * Parses KWP2000 `21 01` (`61 01 <data...>`) response and returns raw data bytes after `61 01`.
+     */
+    fun parseKwp2101Payload(raw: String): List<Int>? {
+        if (isErrorResponse(raw)) return null
+        val payload = stripKwpFrame(raw)
+        val idx = payload.indexOf("6101")
+        if (idx < 0) return null
+        val dataHex = payload.substring(idx + 4)
+        if (dataHex.length < 2) return null
+        val bytes = ArrayList<Int>(dataHex.length / 2)
+        var i = 0
+        while (i + 1 < dataHex.length) {
+            val b = dataHex.substring(i, i + 2).toIntOrNull(16) ?: break
+            bytes.add(b)
+            i += 2
+        }
+        return bytes.takeIf { it.isNotEmpty() }
     }
 
     fun parseVoltage(raw: String): Float? {
@@ -223,7 +321,7 @@ object ObdProtocolParser {
      */
     fun parseKwpDtcResponse(rawResponse: String): List<DtcCode> {
         if (isErrorResponse(rawResponse)) return emptyList()
-        val hex = normalizeHex(rawResponse)
+        val hex = stripKwpFrame(rawResponse)
         val codes = LinkedHashMap<String, Boolean>() // code -> isPending
 
         val idx58 = hex.indexOf("58")
@@ -269,9 +367,9 @@ object ObdProtocolParser {
     }
 
     fun isClearDtcSuccess(raw: String): Boolean {
-        val hex = normalizeHex(raw)
+        val hex = stripKwpFrame(raw)
         if (isErrorResponse(raw)) return false
-        return hex.startsWith("44") || hex.contains("44") || hex.startsWith("54") || hex.contains("54")
+        return hex.startsWith("44") || hex.startsWith("54")
     }
 
     private fun decodeDtcWord(wordHex: String): String? {
@@ -376,7 +474,12 @@ object SsatDtcDictionary {
         "P0563" to DtcInfo("ولتاژ بالای سیستم برق", "احتمال خرابی آفتامات دینام (شارژ بیش از حد).", DtcSeverity.CRITICAL),
         "P0601" to DtcInfo("خطای حافظه داخلی ECU", "خطای چک‌سام در حافظه کنترل‌یونیت SSAT.", DtcSeverity.CRITICAL),
         "P0606" to DtcInfo("خطای پردازنده ECU", "اختلال سخت‌افزاری داخلی در ایسیو.", DtcSeverity.CRITICAL),
-        "P0638" to DtcInfo("خطای دریچه گاز برقی", "عدم همخوانی موقعیت دریچه گاز برقی با فرمان ECU.", DtcSeverity.CRITICAL)
+        "P0638" to DtcInfo("خطای دریچه گاز برقی", "عدم همخوانی موقعیت دریچه گاز برقی با فرمان ECU.", DtcSeverity.CRITICAL),
+        "P1661" to DtcInfo(
+            "خطای مدار تست خروجی / داخلی ایسیو (SSAT)",
+            "ولتاژ پایین در سیگنال بررسی مدارهای خروجی ECU، یا خطای داخلی/دانلود و ایموبلایزر در SSAT (H43M). اتصالات بدنه، تغذیه و سوکت ایسیو را بررسی کنید؛ در صورت بازگشت خطا پس از پاک‌سازی، دانلود مجدد یا بررسی سخت‌افزاری ایسیو لازم است.",
+            DtcSeverity.CRITICAL
+        )
     )
 
     fun describe(code: String, isPending: Boolean): DtcCode {

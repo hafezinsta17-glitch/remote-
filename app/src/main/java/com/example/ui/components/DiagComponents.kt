@@ -77,6 +77,7 @@ import com.example.model.ElmConnectionState
 import com.example.model.ElmConnectionType
 import com.example.model.ElmHeaderProfile
 import com.example.model.ElmProtocol
+import com.example.model.Kwp2101Snapshot
 import com.example.model.ParamHealth
 import com.example.model.SsatParamId
 import com.example.model.SsatParameterReading
@@ -789,13 +790,24 @@ fun ElmConnectionCard(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (!connState.ecuId.isNullOrBlank()) {
+                                            Text(
+                                                text = "ECU ID: ${connState.ecuId}",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = ElectricCyan,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    if (ecuOk && connState.supportedPidCount > 0) {
+                                    if (ecuOk && (connState.kwp2101Active || connState.supportedPidCount > 0)) {
                                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
@@ -803,7 +815,7 @@ fun ElmConnectionCard(
                                                 border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
                                             ) {
                                                 Text(
-                                                    text = "${connState.supportedPidCount} PID",
+                                                    text = if (connState.kwp2101Active) "KWP 2101" else "${connState.supportedPidCount} PID",
                                                     fontFamily = JetBrainsMonoFontFamily,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp,
@@ -1057,7 +1069,7 @@ fun DtcCodeCard(
                     color = if (dtc.isPending) AmberContainer else CrimsonContainer
                 ) {
                     Text(
-                        text = if (dtc.isPending) "خطای معلق (07)" else "خطای فعال (03)",
+                        text = if (dtc.isPending) "خطای معلق" else "خطای فعال",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (dtc.isPending) AmberFlasher else CrimsonLock,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1120,6 +1132,178 @@ fun TerminalLogRow(entry: DiagnosticLogEntry) {
                     fontSize = 11.sp,
                     color = accent
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun Kwp2101LivePanel(
+    snapshot: Kwp2101Snapshot,
+    onlyChanged: Boolean,
+    onToggleOnlyChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val changedIndices = snapshot.bytes.indices.filter { idx ->
+        idx < snapshot.previousBytes.size && snapshot.bytes[idx] != snapshot.previousBytes[idx]
+    }.toSet()
+
+    val displayedIndices = if (onlyChanged && snapshot.previousBytes.isNotEmpty()) {
+        snapshot.bytes.indices.filter { it in changedIndices }
+    } else {
+        snapshot.bytes.indices.toList()
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = CockpitSurface,
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "فریم زنده SSAT KWP2000 (سرویس 2101)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ElectricCyan
+                    )
+                    Text(
+                        text = "${snapshot.bytes.size} بایت داده • ${changedIndices.size} بایت متغیر",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateSilver
+                    )
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ElectricCyanContainer,
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "#${snapshot.pollCount}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = ElectricCyan,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "این نسخه SSAT از PIDهای استاندارد OBD-II (01xx) پشتیبانی نمی‌کند و اطلاعات زنده را در بلاک خام 2101 ارسال می‌کند. بایت‌های متغیر با رنگ کهربایی مشخص شده‌اند تا بدون فرمول حدسی قابل بررسی باشند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SlateSilver
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !onlyChanged,
+                    onClick = { onToggleOnlyChanged(false) },
+                    label = { Text("همه بایت‌ها (${snapshot.bytes.size})", maxLines = 1) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ElectricCyanContainer,
+                        selectedLabelColor = ElectricCyan,
+                        containerColor = CockpitCard,
+                        labelColor = SlateSilver
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("diag_kwp_show_all")
+                )
+                FilterChip(
+                    selected = onlyChanged,
+                    onClick = { onToggleOnlyChanged(true) },
+                    label = { Text("فقط متغیرها (${changedIndices.size})", maxLines = 1) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AmberContainer,
+                        selectedLabelColor = AmberFlasher,
+                        containerColor = CockpitCard,
+                        labelColor = SlateSilver
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("diag_kwp_show_changed")
+                )
+            }
+
+            if (displayedIndices.isEmpty()) {
+                Text(
+                    text = "هنوز تغییری بین دو فریم آخر ثبت نشده است. «خوانش زنده» را اجرا کنید یا گزینه «همه بایت‌ها» را بزنید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMuted
+                )
+            } else {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        displayedIndices.chunked(3).forEach { rowIndices ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowIndices.forEach { idx ->
+                                    val value = snapshot.bytes[idx]
+                                    val changed = idx in changedIndices
+                                    val prev = snapshot.previousBytes.getOrNull(idx)
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (changed) AmberContainer.copy(alpha = 0.55f) else CockpitCard,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (changed) AmberFlasher.copy(alpha = 0.7f) else CockpitOutline
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "d[$idx]",
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 10.sp,
+                                                    color = if (changed) AmberFlasher else SlateMuted
+                                                )
+                                                Text(
+                                                    text = String.format(java.util.Locale.US, "0x%02X", value),
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = if (changed) AmberFlasher else IceWhite
+                                                )
+                                            }
+                                            Text(
+                                                text = if (changed && prev != null) "$prev → $value" else "$value",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                color = if (changed) IceWhite else SlateSilver,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowIndices.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

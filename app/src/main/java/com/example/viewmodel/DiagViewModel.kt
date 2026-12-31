@@ -14,6 +14,7 @@ import com.example.model.ElmConnectionType
 import com.example.model.ElmDeviceItem
 import com.example.model.ElmHeaderProfile
 import com.example.model.ElmProtocol
+import com.example.model.Kwp2101Snapshot
 import com.example.model.MilStatus
 import com.example.model.SsatParamId
 import com.example.model.SsatParameterReading
@@ -35,7 +36,7 @@ import java.util.Locale
 data class DiagUiState(
     val connectionType: ElmConnectionType = ElmConnectionType.BLUETOOTH_SPP,
     val selectedProtocol: ElmProtocol = ElmProtocol.KWP_FAST,
-    val selectedHeaderProfile: ElmHeaderProfile = ElmHeaderProfile.AUTO,
+    val selectedHeaderProfile: ElmHeaderProfile = ElmHeaderProfile.SSAT_KWP_11,
     val activeTab: DiagTab = DiagTab.LIVE_PARAMS,
     val connectionState: ElmConnectionState = ElmConnectionState.Disconnected,
     val hasBluetoothPermission: Boolean = true,
@@ -48,6 +49,9 @@ data class DiagUiState(
     val isScanningDtc: Boolean = false,
     val isProbingEcu: Boolean = false,
     val supportedPids: Set<Int> = emptySet(),
+    val ecuId: String? = null,
+    val kwp2101Active: Boolean = false,
+    val kwp2101Snapshot: Kwp2101Snapshot? = null,
     val ecuDiagnosticHint: String? = null,
     val lastDtcMethodFa: String? = null,
     val liveReadings: Map<SsatParamId, SsatParameterReading> = emptyMap(),
@@ -151,15 +155,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedHeaderProfile = profile) }
         if (_uiState.value.connectionState is ElmConnectionState.Connected && profile.headerHex != null) {
             viewModelScope.launch {
-                client.sendCommand("ATSH ${profile.headerHex}", timeoutMs = 1500L)
-                profile.targetAddressHex?.let { addr ->
-                    client.sendCommand("ATIIA $addr", timeoutMs = 1500L)
-                }
-                if (profile.wakeupMsgHex != null) {
-                    client.sendCommand("ATWM ${profile.wakeupMsgHex}", timeoutMs = 1500L)
-                } else {
-                    client.sendCommand("ATWM 00", timeoutMs = 1000L)
-                }
+                client.sendCommand("ATSH${profile.headerHex}", timeoutMs = 1500L)
                 appendLog("HEADER", "تنظیم هدر ECU روی ${profile.labelFa}", isError = false)
             }
         }
@@ -269,8 +265,11 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { info ->
                 applyConnectedInfo(current.endpointLabel, info)
                 if (info.ecuResponding) {
-                    _events.emit(DiagEvent.Toast("ECU شناسایی شد (${info.headerLabel})."))
-                    pollOnce()
+                    val label = info.ecuId ?: info.headerLabel
+                    _events.emit(DiagEvent.Toast("ECU شناسایی شد ($label)."))
+                    if (!info.kwp2101Active) {
+                        pollOnce()
+                    }
                 } else {
                     _events.emit(DiagEvent.Toast("ECU پاسخ نداد؛ جزئیات را در ترمینال بررسی کنید.", isError = true))
                 }
@@ -287,8 +286,11 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         result.onSuccess { info ->
             applyConnectedInfo(endpoint, info)
             if (info.ecuResponding) {
-                _events.emit(DiagEvent.Toast("اتصال به ECU (${info.protocolLabel}) برقرار شد."))
-                pollOnce()
+                val label = info.ecuId ?: info.protocolLabel
+                _events.emit(DiagEvent.Toast("اتصال به ECU ($label) برقرار شد."))
+                if (!info.kwp2101Active) {
+                    pollOnce()
+                }
             } else {
                 _events.emit(DiagEvent.Toast("آداپتور متصل شد اما ECU پاسخ نداد.", isError = true))
             }
@@ -301,8 +303,32 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyConnectedInfo(endpoint: String, info: ElmInitInfo) {
-        _uiState.update {
-            it.copy(
+        val now = System.currentTimeMillis()
+        val initialVoltReading = info.batteryVoltage?.let { v ->
+            ObdProtocolParser.parseSsatParameter(
+                SsatParamId.BATTERY_VOLTAGE,
+                String.format(Locale.US, "%.1fV", v),
+                now
+            )
+        }
+        val initialSnapshot = if (info.initialKwp2101Bytes.isNotEmpty()) {
+            Kwp2101Snapshot(
+                bytes = info.initialKwp2101Bytes,
+                previousBytes = emptyList(),
+                rawHex = info.initialKwp2101Raw,
+                pollCount = 1,
+                updatedAtMillis = now
+            )
+        } else {
+            null
+        }
+        _uiState.update { state ->
+            val updatedReadings = if (initialVoltReading != null) {
+                state.liveReadings + (SsatParamId.BATTERY_VOLTAGE to initialVoltReading)
+            } else {
+                state.liveReadings
+            }
+            state.copy(
                 connectionState = ElmConnectionState.Connected(
                     endpointLabel = endpoint,
                     adapterInfo = info.adapterInfo,
@@ -310,15 +336,22 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     headerLabel = info.headerLabel,
                     batteryVoltage = info.batteryVoltage,
                     ecuResponding = info.ecuResponding,
-                    supportedPidCount = info.supportedPids.size
+                    supportedPidCount = info.supportedPids.size,
+                    ecuId = info.ecuId,
+                    kwp2101Active = info.kwp2101Active
                 ),
                 supportedPids = info.supportedPids,
+                ecuId = info.ecuId,
+                kwp2101Active = info.kwp2101Active,
+                kwp2101Snapshot = initialSnapshot ?: if (info.kwp2101Active) state.kwp2101Snapshot else null,
+                liveReadings = updatedReadings,
                 ecuDiagnosticHint = info.diagnosticHintFa
             )
         }
+        val idSuffix = info.ecuId?.let { " | ID:$it" }.orEmpty()
         appendLog(
             "INIT",
-            "${info.adapterInfo} | ${info.protocolLabel} | HDR:${info.headerLabel} | ECU:${if (info.ecuResponding) "OK" else "NO_RESP"}",
+            "${info.adapterInfo} | ${info.protocolLabel} | HDR:${info.headerLabel}$idSuffix | ECU:${if (info.ecuResponding) "OK" else "NO_RESP"}",
             isError = !info.ecuResponding
         )
     }
@@ -332,7 +365,10 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 isPollingLive = false,
                 isProbingEcu = false,
                 ecuDiagnosticHint = null,
-                supportedPids = emptySet()
+                supportedPids = emptySet(),
+                ecuId = null,
+                kwp2101Active = false,
+                kwp2101Snapshot = null
             )
         }
     }
@@ -383,17 +419,28 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             val slowParams = filterSupported(slowBase)
 
             var cycle = 0
-            while (isActive && client.isTransportOpen) {
-                for (param in fastParams) {
-                    if (!isActive || !client.isTransportOpen) break
-                    querySingleParam(param, logOnFailure = cycle == 0)
+            if (_uiState.value.kwp2101Active) {
+                while (isActive && client.isTransportOpen) {
+                    pollKwp2101Once(logRaw = cycle == 0)
+                    if (cycle % 5 == 0 && isActive && client.isTransportOpen) {
+                        querySingleParam(SsatParamId.BATTERY_VOLTAGE, logOnFailure = false)
+                    }
+                    cycle++
+                    delay(400)
                 }
-                if (slowParams.isNotEmpty() && isActive && client.isTransportOpen) {
-                    val slow = slowParams[cycle % slowParams.size]
-                    querySingleParam(slow, logOnFailure = cycle == 0)
+            } else {
+                while (isActive && client.isTransportOpen) {
+                    for (param in fastParams) {
+                        if (!isActive || !client.isTransportOpen) break
+                        querySingleParam(param, logOnFailure = cycle == 0)
+                    }
+                    if (slowParams.isNotEmpty() && isActive && client.isTransportOpen) {
+                        val slow = slowParams[cycle % slowParams.size]
+                        querySingleParam(slow, logOnFailure = cycle == 0)
+                    }
+                    cycle++
+                    delay(180)
                 }
-                cycle++
-                delay(180)
             }
             _uiState.update { it.copy(isPollingLive = false) }
         }
@@ -413,6 +460,19 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            if (_uiState.value.kwp2101Active) {
+                val ok = pollKwp2101Once(logRaw = true)
+                querySingleParam(SsatParamId.BATTERY_VOLTAGE, logOnFailure = false)
+                if (!ok) {
+                    _events.emit(
+                        DiagEvent.Toast(
+                            "پاسخی از سرویس 2101 دریافت نشد. دکمه «تشخیص خودکار ECU» یا ترمینال را بررسی کنید.",
+                            isError = true
+                        )
+                    )
+                }
+                return@launch
+            }
             val params = filterSupported(SsatParamId.entries)
             var successCount = 0
             params.forEach { param ->
@@ -430,6 +490,58 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    private suspend fun pollKwp2101Once(logRaw: Boolean): Boolean {
+        val result = client.sendKwpCommandWithRecovery(
+            command = "2101",
+            timeoutMs = 4500L,
+            onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
+        )
+        return result.fold(
+            onSuccess = { raw ->
+                val bytes = ObdProtocolParser.parseKwp2101Payload(raw)
+                if (bytes != null && bytes.isNotEmpty()) {
+                    var count = 1
+                    _uiState.update { state ->
+                        val prev = state.kwp2101Snapshot
+                        count = (prev?.pollCount ?: 0) + 1
+                        val updatedConn = if (state.connectionState is ElmConnectionState.Connected) {
+                            state.connectionState.copy(ecuResponding = true, kwp2101Active = true)
+                        } else {
+                            state.connectionState
+                        }
+                        state.copy(
+                            connectionState = updatedConn,
+                            kwp2101Active = true,
+                            kwp2101Snapshot = Kwp2101Snapshot(
+                                bytes = bytes,
+                                previousBytes = prev?.bytes ?: emptyList(),
+                                rawHex = raw,
+                                pollCount = count,
+                                updatedAtMillis = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    if (logRaw) {
+                        val preview = bytes.joinToString(" ") { String.format(Locale.US, "%02X", it) }
+                        appendLog("2101 #$count", preview, isError = false)
+                    }
+                    true
+                } else {
+                    if (logRaw) {
+                        val neg = ObdProtocolParser.describeNegativeResponse(raw)
+                        appendLog("2101", neg ?: raw.ifBlank { "NO DATA" }, isError = true)
+                    }
+                    false
+                }
+            },
+            onFailure = { err ->
+                appendLog("2101", err.localizedMessage ?: "خطای ارتباط", isError = true)
+                stopLivePolling()
+                false
+            }
+        )
     }
 
     private suspend fun querySingleParam(param: SsatParamId, logOnFailure: Boolean): Boolean {
@@ -481,53 +593,72 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningDtc = true, lastDtcMethodFa = null) }
 
-            // 1) Try standard OBD-II MIL (0101), Active DTCs (03), Pending DTCs (07)
-            val milResp = client.sendCommand("0101", timeoutMs = 3000L)
-            val milRaw = milResp.getOrNull().orEmpty()
-            val mil = if (milRaw.isNotBlank()) ObdProtocolParser.parseMilStatus(milRaw) else null
-            appendLog("0101", ObdProtocolParser.describeNegativeResponse(milRaw) ?: milRaw.ifBlank { "NO DATA" }, isError = mil == null)
+            var mil: MilStatus? = null
+            var activeList: List<DtcCode> = emptyList()
+            var pendingList: List<DtcCode> = emptyList()
+            var methodLabel: String? = null
 
-            val activeResp = client.sendCommand("03", timeoutMs = 4500L)
-            val activeRaw = activeResp.getOrNull().orEmpty()
-            val activeObdOk = activeResp.isSuccess && !ObdProtocolParser.isErrorResponse(activeRaw)
-            appendLog("03", ObdProtocolParser.describeNegativeResponse(activeRaw) ?: activeRaw.ifBlank { "NO DATA" }, isError = !activeObdOk)
-            var activeList = if (activeObdOk) ObdProtocolParser.parseDtcResponse(activeRaw, isPending = false) else emptyList()
+            val preferKwp = _uiState.value.kwp2101Active || client.hasActiveKwpSession
 
-            val pendingResp = client.sendCommand("07", timeoutMs = 4000L)
-            val pendingRaw = pendingResp.getOrNull().orEmpty()
-            val pendingObdOk = pendingResp.isSuccess && !ObdProtocolParser.isErrorResponse(pendingRaw)
-            appendLog("07", ObdProtocolParser.describeNegativeResponse(pendingRaw) ?: pendingRaw.ifBlank { "NO DATA" }, isError = !pendingObdOk)
-            var pendingList = if (pendingObdOk) ObdProtocolParser.parseDtcResponse(pendingRaw, isPending = true) else emptyList()
-
-            var methodLabel = if (activeObdOk || pendingObdOk) "OBD-II (03/07)" else null
-
-            // 2) KWP2000 SSAT / Sagem / Siemens fallback: 1800FF00 (response 58) & 17FF00 (response 57)
-            if (!activeObdOk) {
-                if (activeRaw.contains("7F", ignoreCase = true)) {
-                    val sessResp = client.sendCommand("1081", timeoutMs = 2500L).getOrNull().orEmpty()
-                    appendLog("1081", ObdProtocolParser.describeNegativeResponse(sessResp) ?: sessResp.ifBlank { "NO DATA" }, isError = ObdProtocolParser.isErrorResponse(sessResp))
-                }
-
-                val kwp18Resp = client.sendCommand("1800FF00", timeoutMs = 4500L)
-                val kwp18Raw = kwp18Resp.getOrNull().orEmpty()
-                val kwp18Ok = kwp18Resp.isSuccess && !ObdProtocolParser.isErrorResponse(kwp18Raw) && kwp18Raw.uppercase(Locale.US).contains("58")
-                appendLog("1800FF00", ObdProtocolParser.describeNegativeResponse(kwp18Raw) ?: kwp18Raw.ifBlank { "NO DATA" }, isError = !kwp18Ok)
-
-                if (kwp18Ok) {
-                    val kwpDtcs = ObdProtocolParser.parseKwpDtcResponse(kwp18Raw)
-                    activeList = kwpDtcs.filter { !it.isPending }
-                    pendingList = kwpDtcs.filter { it.isPending }
+            if (preferKwp) {
+                val kwp18 = scanKwpDtc18()
+                if (kwp18 != null) {
+                    activeList = kwp18.filter { !it.isPending }
+                    pendingList = kwp18.filter { it.isPending }
                     methodLabel = "KWP2000 (1800FF00)"
                 } else {
-                    val kwp17Resp = client.sendCommand("17FF00", timeoutMs = 4500L)
-                    val kwp17Raw = kwp17Resp.getOrNull().orEmpty()
-                    val kwp17Ok = kwp17Resp.isSuccess && !ObdProtocolParser.isErrorResponse(kwp17Raw) && kwp17Raw.uppercase(Locale.US).contains("57")
-                    appendLog("17FF00", ObdProtocolParser.describeNegativeResponse(kwp17Raw) ?: kwp17Raw.ifBlank { "NO DATA" }, isError = !kwp17Ok)
-                    if (kwp17Ok) {
-                        activeList = ObdProtocolParser.parseKwpDtcResponse(kwp17Raw)
+                    val kwp17 = scanKwpDtc17()
+                    if (kwp17 != null) {
+                        activeList = kwp17
                         methodLabel = "KWP2000 (17FF00)"
                     }
                 }
+            }
+
+            if (methodLabel == null) {
+                // Standard OBD-II MIL (0101), Active DTCs (03), Pending DTCs (07)
+                val milResp = client.sendCommand("0101", timeoutMs = 3000L)
+                val milRaw = milResp.getOrNull().orEmpty()
+                mil = if (milRaw.isNotBlank()) ObdProtocolParser.parseMilStatus(milRaw) else null
+                appendLog("0101", ObdProtocolParser.describeNegativeResponse(milRaw) ?: milRaw.ifBlank { "NO DATA" }, isError = mil == null)
+
+                val activeResp = client.sendCommand("03", timeoutMs = 4500L)
+                val activeRaw = activeResp.getOrNull().orEmpty()
+                val activeObdOk = activeResp.isSuccess && !ObdProtocolParser.isErrorResponse(activeRaw)
+                appendLog("03", ObdProtocolParser.describeNegativeResponse(activeRaw) ?: activeRaw.ifBlank { "NO DATA" }, isError = !activeObdOk)
+                if (activeObdOk) {
+                    activeList = ObdProtocolParser.parseDtcResponse(activeRaw, isPending = false)
+                }
+
+                val pendingResp = client.sendCommand("07", timeoutMs = 4000L)
+                val pendingRaw = pendingResp.getOrNull().orEmpty()
+                val pendingObdOk = pendingResp.isSuccess && !ObdProtocolParser.isErrorResponse(pendingRaw)
+                appendLog("07", ObdProtocolParser.describeNegativeResponse(pendingRaw) ?: pendingRaw.ifBlank { "NO DATA" }, isError = !pendingObdOk)
+                if (pendingObdOk) {
+                    pendingList = ObdProtocolParser.parseDtcResponse(pendingRaw, isPending = true)
+                }
+
+                if (activeObdOk || pendingObdOk) {
+                    methodLabel = "OBD-II (03/07)"
+                } else if (!preferKwp) {
+                    val kwp18 = scanKwpDtc18()
+                    if (kwp18 != null) {
+                        activeList = kwp18.filter { !it.isPending }
+                        pendingList = kwp18.filter { it.isPending }
+                        methodLabel = "KWP2000 (1800FF00)"
+                    } else {
+                        val kwp17 = scanKwpDtc17()
+                        if (kwp17 != null) {
+                            activeList = kwp17
+                            methodLabel = "KWP2000 (17FF00)"
+                        }
+                    }
+                }
+            }
+
+            if (mil == null && methodLabel != null) {
+                val totalCount = activeList.size + pendingList.size
+                mil = MilStatus(checkEngineOn = activeList.isNotEmpty(), dtcCount = totalCount)
             }
 
             val anyEcuResponded = methodLabel != null || mil != null
@@ -546,7 +677,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                     pendingDtcs = pendingList,
                     lastDtcMethodFa = methodLabel,
                     ecuDiagnosticHint = if (!anyEcuResponded) {
-                        "ECU به دستورات خواندن خطا (03 / 07 / 1800FF00 / 17FF00) پاسخی نداد. دکمه «تشخیص خودکار ECU» را بزنید یا هدر 81 10 F1 / 81 11 F1 را امتحان کنید."
+                        "ECU به دستورات خواندن خطا (1800FF00 / 17FF00 / 03 / 07) پاسخی نداد. دکمه «تشخیص خودکار ECU» را بزنید یا هدر 8111F1 / 8110F1 را امتحان کنید."
                     } else {
                         state.ecuDiagnosticHint
                     }
@@ -565,6 +696,32 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun scanKwpDtc18(): List<DtcCode>? {
+        val resp = client.sendKwpCommandWithRecovery(
+            command = "1800FF00",
+            timeoutMs = 4500L,
+            onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
+        )
+        val raw = resp.getOrNull().orEmpty()
+        val payload = ObdProtocolParser.stripKwpFrame(raw)
+        val ok = resp.isSuccess && !ObdProtocolParser.isErrorResponse(raw) && payload.startsWith("58")
+        appendLog("1800FF00", ObdProtocolParser.describeNegativeResponse(raw) ?: raw.ifBlank { "NO DATA" }, isError = !ok)
+        return if (ok) ObdProtocolParser.parseKwpDtcResponse(raw) else null
+    }
+
+    private suspend fun scanKwpDtc17(): List<DtcCode>? {
+        val resp = client.sendKwpCommandWithRecovery(
+            command = "17FF00",
+            timeoutMs = 4500L,
+            onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
+        )
+        val raw = resp.getOrNull().orEmpty()
+        val payload = ObdProtocolParser.stripKwpFrame(raw)
+        val ok = resp.isSuccess && !ObdProtocolParser.isErrorResponse(raw) && payload.startsWith("57")
+        appendLog("17FF00", ObdProtocolParser.describeNegativeResponse(raw) ?: raw.ifBlank { "NO DATA" }, isError = !ok)
+        return if (ok) ObdProtocolParser.parseKwpDtcResponse(raw) else null
+    }
+
     fun clearFaultCodes() {
         if (_uiState.value.connectionState !is ElmConnectionState.Connected) {
             viewModelScope.launch {
@@ -576,17 +733,42 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningDtc = true) }
 
-            val obdResp = client.sendCommand("04", timeoutMs = 4500L)
-            val obdRaw = obdResp.getOrNull().orEmpty()
-            val obdOk = obdResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(obdRaw)
-            appendLog("04", ObdProtocolParser.describeNegativeResponse(obdRaw) ?: obdRaw.ifBlank { "NO DATA" }, isError = !obdOk)
+            val preferKwp = _uiState.value.kwp2101Active || client.hasActiveKwpSession
+            var cleared = false
+            var method = if (preferKwp) "14FF00" else "04"
 
-            var cleared = obdOk
-            var method = "04"
+            if (preferKwp) {
+                val kwpResp = client.sendKwpCommandWithRecovery(
+                    command = "14FF00",
+                    timeoutMs = 4500L,
+                    onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
+                )
+                val kwpRaw = kwpResp.getOrNull().orEmpty()
+                val kwpOk = kwpResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(kwpRaw)
+                appendLog("14FF00", ObdProtocolParser.describeNegativeResponse(kwpRaw) ?: kwpRaw.ifBlank { "NO DATA" }, isError = !kwpOk)
+                if (kwpOk) {
+                    cleared = true
+                    method = "14FF00"
+                }
+            }
 
-            if (!obdOk) {
-                // KWP2000 ClearDiagnosticInformation fallback (14 FF 00 -> 54 FF 00)
-                val kwpResp = client.sendCommand("14FF00", timeoutMs = 4500L)
+            if (!cleared) {
+                val obdResp = client.sendCommand("04", timeoutMs = 4500L)
+                val obdRaw = obdResp.getOrNull().orEmpty()
+                val obdOk = obdResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(obdRaw)
+                appendLog("04", ObdProtocolParser.describeNegativeResponse(obdRaw) ?: obdRaw.ifBlank { "NO DATA" }, isError = !obdOk)
+                if (obdOk) {
+                    cleared = true
+                    method = "04"
+                }
+            }
+
+            if (!cleared && !preferKwp) {
+                val kwpResp = client.sendKwpCommandWithRecovery(
+                    command = "14FF00",
+                    timeoutMs = 4500L,
+                    onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
+                )
                 val kwpRaw = kwpResp.getOrNull().orEmpty()
                 val kwpOk = kwpResp.isSuccess && ObdProtocolParser.isClearDtcSuccess(kwpRaw)
                 appendLog("14FF00", ObdProtocolParser.describeNegativeResponse(kwpRaw) ?: kwpRaw.ifBlank { "NO DATA" }, isError = !kwpOk)
@@ -611,7 +793,7 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isScanningDtc = false) }
                 _events.emit(
                     DiagEvent.Toast(
-                        "پاک کردن خطاها ناموفق بود (04 و 14FF00 پاسخی ندادند). سوئیچ باز و موتور خاموش باشد.",
+                        "پاک کردن خطاها ناموفق بود (14FF00 و 04 پاسخی ندادند). سوئیچ باز و موتور خاموش باشد.",
                         isError = true
                     )
                 )
@@ -629,11 +811,57 @@ class DiagViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val res = client.sendCommand(cmd, timeoutMs = 4000L)
+            val isKwpService = listOf("10", "14", "17", "18", "1A", "21").any { cmd.startsWith(it) }
+            val res = if (isKwpService && client.hasActiveKwpSession) {
+                client.sendKwpCommandWithRecovery(
+                    command = cmd,
+                    timeoutMs = 4500L,
+                    onSessionRecovered = { msg -> appendLog("KWP", msg, isError = false) }
+                )
+            } else {
+                client.sendCommand(cmd, timeoutMs = 4500L)
+            }
             res.onSuccess { response ->
                 val isErr = ObdProtocolParser.isErrorResponse(response)
                 val display = ObdProtocolParser.describeNegativeResponse(response) ?: response.ifBlank { "(پاسخ خالی)" }
                 appendLog(cmd, display, isError = isErr)
+
+                if (!isErr && cmd == "1A80") {
+                    ObdProtocolParser.extractKwpEcuId(response)?.let { id ->
+                        appendLog("ID", "شناسه ایسیو: $id", isError = false)
+                        _uiState.update { state ->
+                            val conn = (state.connectionState as? ElmConnectionState.Connected)?.copy(ecuId = id)
+                                ?: state.connectionState
+                            state.copy(ecuId = id, connectionState = conn)
+                        }
+                    }
+                } else if (!isErr && cmd == "2101") {
+                    ObdProtocolParser.parseKwp2101Payload(response)?.let { bytes ->
+                        _uiState.update { state ->
+                            val prev = state.kwp2101Snapshot
+                            val conn = (state.connectionState as? ElmConnectionState.Connected)?.copy(
+                                ecuResponding = true,
+                                kwp2101Active = true
+                            ) ?: state.connectionState
+                            state.copy(
+                                kwp2101Active = true,
+                                connectionState = conn,
+                                kwp2101Snapshot = Kwp2101Snapshot(
+                                    bytes = bytes,
+                                    previousBytes = prev?.bytes ?: emptyList(),
+                                    rawHex = response,
+                                    pollCount = (prev?.pollCount ?: 0) + 1,
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                } else if (!isErr && (cmd == "1800FF00" || cmd == "17FF00")) {
+                    val codes = ObdProtocolParser.parseKwpDtcResponse(response)
+                    if (codes.isNotEmpty()) {
+                        appendLog("DTC", codes.joinToString(", ") { "${it.code}: ${it.titleFa}" }, isError = false)
+                    }
+                }
             }.onFailure { err ->
                 appendLog(cmd, err.localizedMessage ?: "خطای ارسال", isError = true)
             }

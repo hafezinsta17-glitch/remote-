@@ -212,7 +212,48 @@ class ObdProtocolParserTest {
     fun isClearDtcSuccess_acceptsObdAndKwpPositiveReplies() {
         assertTrue(ObdProtocolParser.isClearDtcSuccess("44"))
         assertTrue(ObdProtocolParser.isClearDtcSuccess("54"))
+        assertTrue(ObdProtocolParser.isClearDtcSuccess("81 F1 11 54 12"))
         assertFalse(ObdProtocolParser.isClearDtcSuccess("7F 04 22"))
+        assertFalse(ObdProtocolParser.isClearDtcSuccess("83 F1 11 7F 14 22 00"))
         assertFalse(ObdProtocolParser.isClearDtcSuccess("NO DATA"))
+    }
+
+    @Test
+    fun realSsatH43mFrames_parsedAccurately() {
+        // Real StartDiagnosticSession response from user's SSAT H43M
+        val startSess = "82 F1 11 50 81 55"
+        assertEquals("5081", ObdProtocolParser.stripKwpFrame(startSess))
+        assertTrue(ObdProtocolParser.isPositiveStartSession(startSess))
+        assertTrue(ObdProtocolParser.isPositiveEcuResponse(startSess))
+
+        // Real ReadDTCByStatus response from user's SSAT H43M -> P1661
+        val dtcFrame = "85 F1 11 58 01 16 61 E1 38"
+        assertEquals("58011661E1", ObdProtocolParser.stripKwpFrame(dtcFrame))
+        val dtcs = ObdProtocolParser.parseKwpDtcResponse(dtcFrame)
+        assertEquals(1, dtcs.size)
+        assertEquals("P1661", dtcs[0].code)
+        assertFalse(dtcs[0].isPending)
+        assertEquals(DtcSeverity.CRITICAL, dtcs[0].severity)
+        assertTrue(dtcs[0].titleFa.contains("SSAT"))
+
+        // Real 1A80 ECU Identification response from user's SSAT H43M
+        val idFrame = "80 F1 11 73 5A 80 FF FF FF FF FF FF FF FF FF FF FF FF FF FF " +
+            "49 34 41 31 31 31 32 30 2D 2D 2D 2D 4B 48 2D 48 34 33 4D 2D 31 2D 31 32 " +
+            "FF FF FF FF FF FF FF FF FF FF FF FF 4C 00 0A 00 4C 20 09 00 " +
+            "FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF"
+        assertEquals("I4A11120----KH-H43M-1-12", ObdProtocolParser.extractKwpEcuId(idFrame))
+
+        // Real 90-byte 2101 live data frame from user's SSAT H43M (0x5C = 92 bytes: 61 01 + 90 data bytes)
+        val liveFrame = "80 F1 11 5C 61 01 83 BD 44 AF 7A 87 25 11 9D 15 50 51 04 BD 11 35 " +
+            "1A 79 1D C7 07 1A 04 FF 00 82 00 00 00 4F 4F 4F 4F 9E 03 8E 03 97 03 97 03 " +
+            "DB 03 4C 00 01 04 08 E3 FE 68 00 DE E4 BF 00 F2 66 00 00 14 EE 65 00 00 5F " +
+            "53 9B 00 00 65 08 13 03 00 0B 07 04 00 02 00 00 00 00 00 00 01 00 01 81 EE"
+        val bytes = ObdProtocolParser.parseKwp2101Payload(liveFrame)
+        assertNotNull(bytes)
+        assertEquals(90, bytes!!.size)
+        assertEquals(0x83, bytes[0])
+        assertEquals(0xBD, bytes[1])
+        assertEquals(0x44, bytes[2])
+        assertEquals(0x81, bytes.last())
     }
 }

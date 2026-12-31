@@ -58,7 +58,9 @@ sealed interface ElmConnectionState {
         val headerLabel: String = "",
         val batteryVoltage: Float? = null,
         val ecuResponding: Boolean = false,
-        val supportedPidCount: Int = 0
+        val supportedPidCount: Int = 0,
+        val ecuId: String? = null,
+        val kwp2101Active: Boolean = false
     ) : ElmConnectionState
     data class Error(val messageFa: String) : ElmConnectionState
 }
@@ -122,4 +124,12 @@ data class DiagnosticLogEntry(
     val command: String,
     val response: String,
     val isError: Boolean = false
+)
+
+data class Kwp2101Snapshot(
+    val bytes: List<Int>,
+    val previousBytes: List<Int> = emptyList(),
+    val rawHex: String,
+    val pollCount: Int,
+    val updatedAtMillis: Long
 )
